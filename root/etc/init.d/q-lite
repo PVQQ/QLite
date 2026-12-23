@@ -1,0 +1,32 @@
+#!/bin/sh /etc/rc.common
+START=99
+STOP=10
+USE_PROCD=1
+
+boot() {
+    start boot
+}
+
+start_service() {
+    [ -s /etc/q-lite/state.json ] || return 1
+    procd_open_instance
+    procd_set_param command /usr/lib/q-lite/run "${1:-manual}"
+    procd_set_param term_timeout 12
+    procd_set_param file /etc/q-lite/state.json
+    procd_close_instance
+}
+
+service_stopped() {
+    local n=0
+    while [ -e /var/run/q-lite/pid ] && [ "$n" -lt 8 ]; do
+        sleep 1
+        n=$((n+1))
+    done
+    # Another program may hold the iptables lock for a while.
+    n=0
+    until /usr/lib/q-lite/firewall down || [ "$n" -ge 5 ]; do
+        sleep 1
+        n=$((n+1))
+    done
+    [ ! -d /var/run/q-lite ] || echo off >/var/run/q-lite/status
+}

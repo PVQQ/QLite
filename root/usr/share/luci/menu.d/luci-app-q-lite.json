@@ -1,0 +1,15 @@
+{
+  "admin/services/q-lite": {
+    "title": "Q Lite",
+    "order": 55,
+    "action": {
+      "type": "view",
+      "path": "q-lite"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-q-lite"
+      ]
+    }
+  }
+}

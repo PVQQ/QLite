@@ -1,0 +1,106 @@
+name: Publish installation files
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing draft release tag, for example v1.0.0
+        required: true
+        type: string
+      mips_sha256:
+        description: SHA-256 of the locally tested q-lite-mips.tgz. Leave empty to release without a MIPS package
+        required: false
+        type: string
+      mipsel_sha256:
+        description: SHA-256 of q-lite-mipsel.tgz. Leave empty to skip MIPSEL
+        required: false
+        type: string
+      arm32_sha256:
+        description: SHA-256 of q-lite-arm32.tgz. Leave empty to skip ARM32
+        required: false
+        type: string
+      arm64_sha256:
+        description: SHA-256 of the locally tested q-lite-arm64.tgz. Leave empty to release without an ARM64 package
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.event.repository.fork == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag }}
+      EXPECTED_MIPS_SHA: ${{ inputs.mips_sha256 }}
+      EXPECTED_MIPSEL_SHA: ${{ inputs.mipsel_sha256 }}
+      EXPECTED_ARM32_SHA: ${{ inputs.arm32_sha256 }}
+      EXPECTED_ARM64_SHA: ${{ inputs.arm64_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check the target release before uploading
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          # Only packages with a given SHA-256 are part of this release. The live
+          # installer preserves the other platforms on their current versions.
+          platforms=''
+          for item in "mips:$EXPECTED_MIPS_SHA" "mipsel:$EXPECTED_MIPSEL_SHA" "arm32:$EXPECTED_ARM32_SHA" "arm64:$EXPECTED_ARM64_SHA"; do
+            platform=${item%%:*} sha=${item#*:}
+            [ -n "$sha" ] || continue
+            [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
+            [[ "$TAG" == "v$(python3 -c "from scripts.build import VERSIONS; print(VERSIONS['$platform'])")" ]]
+            platforms="$platforms $platform"
+          done
+          [ -n "$platforms" ]
+          echo "PLATFORMS=${platforms# }" >> "$GITHUB_ENV"
+          # Files left from an earlier run would be published without a checksum.
+          gh release view "$TAG" --json isDraft,targetCommitish,assets |
+            jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha and (.assets | length) == 0'
+          # GitHub would publish an existing tag as it is, not the target of the draft.
+          tagged=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | tail -n 1 | cut -f 1)
+          [ -z "$tagged" ] || [ "$tagged" = "$GITHUB_SHA" ]
+          command -v busybox >/dev/null || { sudo apt-get update && sudo apt-get install -y busybox-static; }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Build and compare the installer pin
+        run: |
+          set -euo pipefail
+          sh scripts/check.sh
+          args=()
+          for platform in $PLATFORMS; do
+            python3 scripts/build.py --platform "$platform"
+            case "$platform" in mips) sha=$EXPECTED_MIPS_SHA ;; mipsel) sha=$EXPECTED_MIPSEL_SHA ;; arm32) sha=$EXPECTED_ARM32_SHA ;; arm64) sha=$EXPECTED_ARM64_SHA ;; esac
+            printf '%s  build/q-lite-%s.tgz\n' "$sha" "$platform" | sha256sum -c -
+            args+=(--platform "$platform")
+          done
+          python3 scripts/pin.py "$TAG" "${args[@]}" --output build/install.sh
+          sh -n build/install.sh
+          git diff --exit-code -- install.sh
+          git archive --format=tar.gz --prefix=QLite/ -o build/QLite-source.tar.gz HEAD
+          cd build
+          sha256sum install.sh q-lite-*.tgz Q-Lite-*.pyz QLite-source.tar.gz > SHA256SUMS
+      - name: Publish checked files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd build && sha256sum -c SHA256SUMS)
+          gh release view "$TAG" --json isDraft,targetCommitish |
+            jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha'
+          gh release upload "$TAG" build/*
+          # Only promote releases that include the MIPS package.
+          case " $PLATFORMS " in *' mips '*) latest=true ;; *) latest=false ;; esac
+          gh release edit "$TAG" --draft=false --latest="$latest"

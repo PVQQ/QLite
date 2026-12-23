@@ -1,0 +1,19 @@
+-- The GL HTTP dispatcher authenticates the existing admin session.
+local ubus = require "oui.ubus"
+local rpc = require "oui.rpc"
+local function call(method, args)
+    if not rpc.access("rpc", "q-lite." .. method, "w") then
+        return rpc.ERROR_CODE_ACCESS
+    end
+    local result = ubus.call("q-lite", method, args)
+    return result or {error="service"}
+end
+return {
+    state = function() return call("state", {}) end,
+    action = function(data)
+        if not data or type(data.payload) ~= "string" or #data.payload > 32000 then
+            return rpc.ERROR_CODE_INVALID_PARAMS
+        end
+        return call("action", {payload=data.payload})
+    end
+}

@@ -1,0 +1,489 @@
+"""Use the actual packaged GL component in a browser, with a local mock RPC."""
+import gzip
+import os
+import tarfile
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+with tarfile.open(Path('build/q-lite-mips.tgz')) as tar:
+    source=gzip.decompress(tar.extractfile('pkg/ui/www/views/gl-sdk4-ui-q-lite.common.js.gz').read()).decode()
+
+screens=os.getenv('QLITE_SCREENSHOTS')
+only=os.getenv('QLITE_ONLY')
+with sync_playwright() as pw:
+    browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'),headless=True)
+    for locale,caption in [] if only=='list' else [('zh-cn','应用'),('zh-tw','套用'),('en','Apply'),('de','Apply')]:
+        page=browser.new_page(viewport={'width':375,'height':812},accept_downloads=True)
+        page.set_default_timeout(4000)
+        errors=[]
+        page.on('pageerror',lambda e:errors.append(e))
+        page.set_content('<meta charset="utf-8"><style>body{background:#ebecf1;margin:12px}</style><div id="app"></div>')
+        page.evaluate("""() => {
+            window.$getCookie = () => 'fixture';
+            window.sample={active:'Node 01',version:'0.1.2',core:'26.11.9-udp64',status:'running',nodes:[{id:'one',name:'Node 01',group:'sub1'},{id:'two',name:'Test <b>1</b>',group:'sub1'}],
+             groups:[{id:'sub1',name:'example.org',updated:1781002800,count:2}],customGeo:false,geo:{ip:'0b2d80b71c59',site:'b8c5706889a8',updated:1781003100},
+             options:{selected:'one',mode:'global',local:'223.5.5.5',remote:'1.1.1.1',direct:'',proxy:'',fallback:'proxy',udp:true,dnsTCP:false,quic:true,failover:false,boot:true,delay:10,fetch:'auto',nodesEvery:0,geoEvery:0,hour:4,geositeURL:'',geoipURL:''}};
+            window.$request=async (action,[cookie,obj,op,data])=>{
+                if(cookie!=='fixture'||obj!=='q-lite'||action!=='call') throw Error();
+                window.last=op==='action'?JSON.parse(data.payload):{};
+                if(last.action==='report')return {report:'Q Lite 0.1.2\\nstatus=running'};
+                if(last.action==='detail')return {node:{ID:last.id,Host:'node.example.org',Port:443,Name:'Node 01',Fingerprint:window.fp||'chrome'},manual:last.id==='local'};
+                if(last.action==='subscription')return {source:last.group==='sub1'?'https://example.org/token':'https://example.org/second'};
+                if(last.action==='dnsCheck')return {address:'192.0.2.7',count:2,ms:35};
+                if(last.action==='check')return {tls:'TLS 1.3',http:204,ms:73};
+                if(last.action==='renameGroup'){sample.groups.find(g=>g.id===last.group).name=last.name}
+                if(last.action==='deleteGroup'){
+                 sample.groups=sample.groups.filter(g=>g.id!==last.group);
+                 sample.nodes=sample.nodes.filter(n=>n.group!==last.group);
+                }
+                if(last.action==='import'){
+                 if(last.source.endsWith('bad'))return {error:'fetch'};
+                 if(!last.group){
+                  sample.groups.push({id:'sub2',name:'example.org (2)',updated:1781002900,count:1});
+                  sample.nodes.push({id:'three',name:'Node 01',group:'sub2'});
+                 }
+                 return {...sample,group:last.group||'sub2',skipped:0,added:1}
+                }
+                if(last.action==='saveNode'){sample.nodes.push({id:'local',name:last.node.Name,manual:true,group:'manual'});return {...sample,focus:'local'}}
+                if(last.action==='deleteNode')sample.nodes=sample.nodes.filter(n=>n.id!==last.id);
+                if(last.action==='apply'){
+                    if(last.options.remote==='bad')return {error:'settings'};
+                    sample.options=last.options;
+                    if(window.restarting){window.restarting=false;return {...sample,restarting:true}}
+                }
+                if(last.action==='stop')sample.status='off';
+                if(last.action==='start')sample.status='running';
+                return JSON.parse(JSON.stringify(sample));
+            }
+        }""")
+        page.evaluate("""(locale)=>{ const view="""+source+""";view.mounted.call({$el:document.querySelector('#app'),$i18n:{locale}}) }""",locale)
+        q=lambda name:page.locator('.qlite #'+name)
+        def tab(name):
+            page.locator('[data-tab="'+name+'"]').click()
+        def check(label):
+            assert not errors,errors
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),label
+            if screens and locale in ('en','zh-cn'):
+                page.screenshot(path=f'{screens}/{locale}-{label}.png',full_page=True)
+        assert q('apply').text_content()==caption and q('apply').is_disabled()
+        assert q('version').text_content()=='v0.1.2'
+        assert q('selected').locator('option').nth(1).text_content()=='Test <b>1</b>'
+        assert not q('selected').locator('b').count()
+        assert q('selected').locator('option').nth(0).text_content()!='Node 01'
+        # The MIPS build keeps its lists and has no node tests.
+        assert q('selected').is_visible() and not any(q(name).is_visible() for name in ['nodeRow','failoverRow','list','standbyNote','listHint','autoRows','ownRules','geoHint'])
+        assert 'Lite' in q('geoState').text_content()
+        assert '1.1.1.1' in q('dnsStatus').text_content() and '223.5' not in q('dnsStatus').text_content()
+        assert q('enabled').bounding_box()['y']<q('mode').bounding_box()['y']<q('selected').bounding_box()['y']
+        assert 'GEO' in page.locator('[data-tab=network]').text_content()
+        check('mobile')
+        q('test').click()
+        assert all(s in q('ms').text_content() for s in ['HTTP 204','TLS 1.3','73 ms'])
+        tab('diagnostics')
+        q('dnsCheck').click()
+        assert all(s in q('dnsMs').text_content() for s in ['192.0.2.7','35 ms','www.google.com'])
+        check('dns')
+        tab('general')
+        page.set_viewport_size({'width':930,'height':640})
+        check('general')
+        q('boot').uncheck()
+        q('apply').click()
+        assert q('feedback').is_visible() and q('feedback').text_content()
+        q('boot').check()
+        q('apply').click()
+        q('enabled').uncheck()
+        assert page.evaluate('last.action')=='stop' and q('boot').is_checked()
+        q('mode').select_option('split')
+        assert not q('direct').is_visible()
+        tab('network')
+        q('local').fill('')
+        tab('general')
+        q('mode').select_option('global')
+        assert q('apply').is_disabled()
+        tab('network')
+        q('quic').uncheck()
+        q('apply').click()
+        assert q('feedback').is_visible()
+        q('remote').fill('bad')
+        q('apply').click()
+        assert q('feedback').get_attribute('class')=='warn'
+        q('remote').fill('1.1.1.1')
+        assert not q('feedback').is_visible()
+        assert page.evaluate('last.options.local')=='223.5.5.5'
+        tab('general')
+        q('mode').select_option('custom')
+        q('direct').fill('example.com')
+        tab('network')
+        q('udp').uncheck()
+        assert not q('dnsTCP').is_visible()
+        q('udp').check()
+        q('dnsTCP').check()
+        q('quic').check()
+        assert q('quicHint').is_visible()
+        q('quic').uncheck()
+        assert not q('quicHint').is_visible()
+        assert q('ipVer').text_content()=='0b2d80b71c59'
+        check('network')
+        q('apply').click()
+        assert page.evaluate('last.options.direct')=='example.com'
+        assert page.evaluate('last.options.mode')=='custom' and not page.evaluate('last.options.quic') and page.evaluate('last.options.dnsTCP')
+        tab('general')
+        assert not q('enabled').is_checked()
+        q('details').click()
+        assert q('nHost').input_value()=='node.example.org' and q('copyHint').is_visible()
+        names=q('nFingerprint').locator('option').all_text_contents
+        assert names()==['chrome','firefox','safari'] and not q('fpHint').is_visible()
+        for fp in ['ios','randomized']:
+            q('back').click()
+            tab('general')
+            page.evaluate('fp=>{window.fp=fp}',fp)
+            q('details').click()
+            assert q('nFingerprint').input_value()==fp and len(names())==4 and 'chrome' in q('fpHint').text_content()
+        check('fingerprint')
+        q('nFingerprint').select_option('chrome')
+        assert not q('fpHint').is_visible()
+        q('back').click()
+        assert q('source').get_attribute('type')=='text'
+        assert not q('showURL').count() and not q('hideURL').count()
+        assert q('source').input_value()=='https://example.org/token'
+        check('nodes')
+        q('addGroup').click()
+        assert not q('source').input_value()
+        q('source').fill('https://example.org/second')
+        q('import').click()
+        assert q('group').input_value()=='sub2'
+        assert q('groupName').input_value()=='example.org (2)'
+        assert q('group').locator('option').all_text_contents()[:2]==['example.org','example.org (2)']
+        assert q('source').input_value()=='https://example.org/second'
+        assert q('selected').input_value()=='one'
+        q('groupName').fill('Friends')
+        q('rename').click()
+        assert q('groupName').input_value()=='Friends'
+        q('refresh').click()
+        assert q('managed').input_value()=='three'
+        q('source').fill('https://example.org/bad')
+        page.once('dialog',lambda dialog:dialog.accept())
+        q('refresh').click()
+        assert q('message').get_attribute('class')=='warn' and q('managed').input_value()=='three'
+        q('group').select_option('sub1')
+        assert q('source').input_value()=='https://example.org/token'
+        q('group').select_option('sub2')
+        page.once('dialog',lambda dialog:dialog.accept())
+        q('deleteGroup').click()
+        assert q('group').input_value()=='sub1'
+        q('group').select_option('manual')
+        assert q('new').is_visible() and not q('deleteGroup').is_visible()
+        assert not q('source').input_value()
+        q('new').click()
+        assert not q('nHost').input_value() and q('nPort').input_value()=='443'
+        check('manual')
+        q('nName').fill('Local 01')
+        q('saveNode').click()
+        assert q('selected').input_value()=='local' and q('apply').is_enabled()
+        q('details').click()
+        page.once('dialog',lambda dialog:dialog.accept())
+        q('delete').click()
+        assert not q('selected').locator('option[value=local]').count()
+        assert not q('managed').input_value()
+        tab('general')
+        assert q('selected').input_value()=='one' and q('apply').is_disabled()
+        q('enabled').check()
+        assert page.evaluate('last.action')=='start'
+        q('test').wait_for(state='visible',timeout=6000)
+        assert q('feedback').is_visible() and q('feedback').get_attribute('class')==''
+        page.evaluate('window.restarting=true')
+        q('mode').select_option('global')
+        q('apply').click()
+        assert q('feedback').get_attribute('class')=='pending'
+        q('test').wait_for(state='visible',timeout=6000)
+        assert q('feedback').get_attribute('class')==''
+        assert q('selected').locator('option').nth(0).text_content()!='Node 01'
+        page.evaluate('window.restarting=true')
+        q('mode').select_option('split')
+        q('apply').click()
+        tab('nodes')
+        q('refresh').click()
+        tab('general')
+        assert q('feedback').get_attribute('class')=='' and q('test').is_visible()
+        page.set_viewport_size({'width':355,'height':790})
+        for name in ['nodes','network','diagnostics']:
+            tab(name)
+            check('mobile-'+name)
+        q('report').click()
+        assert 'status=running' in q('output').text_content()
+        with page.expect_download() as d:q('download').click()
+        assert d.value.path().read_text()==q('output').text_content()
+        check('log')
+        page.evaluate('''() => {
+            sample.stateError=true;sample.status='running';sample.nodes=[];
+            document.getElementById('app').remove();
+            const app=document.createElement('div');app.id='app';document.body.append(app);
+            const view='''+source+''';view.mounted.call({$el:app,$i18n:{locale:'en'}})
+        }''')
+        assert q('enabled').is_enabled() and q('apply').is_disabled()
+        assert q('boot').is_disabled()
+        q('enabled').uncheck()
+        assert page.evaluate('last.action')=='stop' and q('enabled').is_disabled()
+        page.evaluate('''() => {
+            Object.assign(sample,{stateError:false,status:'off',nodes:{},groups:{},active:''});
+            sample.options.selected='';
+            document.getElementById('app').remove();
+            const app=document.createElement('div');app.id='app';document.body.append(app);
+            const view='''+source+''';view.mounted.call({$el:app,$i18n:{locale:'en'}})
+        }''')
+        assert q('goImport').is_enabled() and q('enabled').is_disabled()
+        page.evaluate('sample.nodes=[];sample.groups=[]')
+        q('goImport').click()
+        q('source').fill('https://example.org/second')
+        q('import').click()
+        assert q('group').input_value()=='sub2' and q('managed').input_value()=='three'
+        q('use').click()
+        assert q('selected').input_value()=='three' and q('enabled').is_enabled()
+        assert not errors,errors
+        if locale=='en':
+            assert q('upgrade').is_enabled()
+            page.evaluate("""() => {
+                const orig=window.$request;
+                window.accepted=[];
+                window.$request=async (op,args)=>{
+                    const req=JSON.parse(args[3].payload||'{}');
+                    if(req.action==='checkUpgrade')return {available:!!window.newer,latest:'0.5.1'};
+                    if(req.action==='upgrade'){accepted.push(req);sample.upgrade='upgradeDownload';return {upgrade:sample.upgrade}}
+                    return orig(op,args);
+                };
+            }""")
+            q('upgrade').click()
+            assert 'No newer' in q('upgradeInfo').text_content()
+            page.evaluate('window.newer=true')
+            page.once('dialog',lambda dialog:dialog.dismiss())
+            q('upgrade').click()
+            assert page.evaluate('accepted.length')==0
+            page.once('dialog',lambda dialog:dialog.accept())
+            q('upgrade').click()
+            assert q('enabled').is_disabled() and q('upgrade').is_disabled()
+            assert page.evaluate('accepted')==[{'action':'upgrade','id':'0.5.1'}]
+            page.evaluate("sample.upgrade='upgradeVerify'")
+            page.get_by_text('Package verification failed.',exact=False).wait_for()
+            assert q('upgrade').is_enabled()
+            page.once('dialog',lambda dialog:dialog.accept())
+            q('upgrade').click()
+            page.evaluate("sample.upgrade='upgradeDone';sample.version='0.5.1'")
+            page.get_by_text('Reload',exact=True).wait_for()
+            assert q('version').text_content()=='v0.5.1'
+        print(locale,'ok')
+        page.close()
+    # Other routers list the nodes, test them and may replace a node that fails.
+    for locale in ['zh-cn','en']:
+        page=browser.new_page(viewport={'width':375,'height':812})
+        page.set_default_timeout(4000)
+        errors=[]
+        page.on('pageerror',lambda e:errors.append(e))
+        page.set_content('<meta charset="utf-8"><style>body{background:#ebecf1;margin:12px}</style><div id="app"></div>')
+        page.evaluate("""() => {
+            window.$getCookie = () => 'fixture';
+            window.calls=[];window.ms={one:182,two:0,three:95};window.gate=null;
+            const interval=window.setInterval.bind(window);
+            window.setInterval=(fn,delay,...args)=>{
+                if(delay===15000){window.refreshState=fn;return 0}
+                return interval(fn,delay,...args);
+            };
+            window.sample={full:true,standby:'',active:'香港 01',version:'0.2.0',core:'26.11.9-udp64',status:'running',
+             nodes:[{id:'one',name:'香港 01',group:'sub1'},{id:'two',name:'Test <b>1</b>',group:'sub1'},{id:'three',name:'日本 02',group:'manual',manual:true}],
+             groups:[{id:'sub1',name:'example.org',updated:1781002800,count:2}],customGeo:false,geo:{ip:'0b2d80b71c59',site:'b8c5706889a8',updated:1781003100,ips:12,sites:1573,from:''},
+             options:{selected:'one',mode:'split',local:'223.5.5.5',remote:'1.1.1.1',direct:'',proxy:'',fallback:'proxy',udp:true,dnsTCP:false,quic:false,failover:false,boot:true,delay:10,fetch:'auto',nodesEvery:0,geoEvery:0,hour:4,geositeURL:'',geoipURL:''}};
+            window.$request=async (action,[cookie,obj,op,data])=>{
+                const last=op==='action'?JSON.parse(data.payload):{action:'state'};
+                calls.push(last);
+                if(last.action==='try'){if(gate)await gate;return ms[last.id]===undefined?{error:'invalidNode'}:{ms:ms[last.id]}}
+                if(last.action==='subscription')return {source:'https://example.org/token'};
+                if(last.action==='detail')return {node:{ID:last.id,Host:'node.example.org',Port:443,Name:'日本 02',Fingerprint:'chrome'},manual:true};
+                if(last.action==='use'){sample.options={...sample.options,selected:last.id};sample.active=sample.nodes.find(n=>n.id===last.id).name;sample.standby='';return {...sample,restarting:sample.status==='running'}}
+                if(last.action==='apply'){
+                 if(last.options.proxy.includes('bad'))return {error:'entry',value:'geosite:bad'};
+                 sample.options=last.options;
+                }
+                if(last.action==='import'){sample.nodes.push({id:'old',name:'旧节点',group:'snapshot',snapshot:true});return {...sample,group:last.group,added:2,skipped:0}}
+                if(last.action==='geo')return {error:'geoEntry',value:'geosite:netflix'};
+                if(last.action==='saveNode'){sample.nodes.push({id:'new',name:last.node.Name,manual:true,group:'manual'});return {...sample,focus:'new'}}
+                if(last.action==='stop')sample.status='off';
+                return JSON.parse(JSON.stringify(sample));
+            }
+        }""")
+        mounted="""(locale)=>{ const view="""+source+""";window.view=view;view.mounted.call({$el:document.querySelector('#app'),$i18n:{locale}}) }"""
+        page.evaluate(mounted,locale)
+        q=lambda name:page.locator('.qlite #'+name)
+        row=lambda name:page.locator('.node').filter(has_text=name)
+        cell=lambda name:row(name).locator('[data-try]').text_content()
+        def shot(label):
+            assert not errors,errors
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),label
+            if screens:page.screenshot(path=f'{screens}/full-{locale}-{label}.png',full_page=True)
+        assert q('nodeName').text_content()=='香港 01' and not q('selected').is_visible() and not q('addLinks').is_visible()
+        assert q('failoverRow').is_visible() and not q('failoverHint').is_visible() and q('apply').is_disabled()
+        # Bypass mode has the two lists as well, but no choice for everything else.
+        assert not q('direct').is_visible()
+        shot('general')
+        q('exceptions').click()
+        assert q('direct').is_visible() and q('listHint').is_visible() and not q('fallbackRow').is_visible()
+        shot('exceptions')
+        q('proxy').fill('geosite:bad')
+        q('apply').click()
+        assert q('feedback').get_attribute('class')=='warn' and 'geosite:bad' in q('feedback').text_content()
+        q('proxy').fill('geosite:netflix')
+        q('direct').fill('203.0.113.0/24')
+        q('apply').click()
+        assert page.evaluate("calls.at(-1).options.proxy+calls.at(-1).options.direct")=='geosite:netflix203.0.113.0/24' and q('apply').is_disabled()
+        q('mode').select_option('custom')
+        assert q('fallbackRow').is_visible() and q('direct').is_visible() and not q('exceptions').is_visible()
+        q('mode').select_option('global')
+        assert not q('direct').is_visible()
+        q('mode').select_option('split')
+        assert q('proxy').input_value()=='geosite:netflix' and q('apply').is_disabled()
+        page.locator('[data-tab=network]').click()
+        assert 'Lite' not in q('geoState').text_content() and '1573' in q('siteVer').text_content() and 'SHA' not in q('siteLabel').text_content()
+        # Updates by schedule. The time only matters once there is one.
+        assert q('fetch').input_value()=='auto' and not q('hourRow').is_visible() and not q('autoHint').is_visible()
+        q('nodesEvery').select_option('7')
+        q('hour').select_option('23')
+        q('fetch').select_option('proxy')
+        assert q('autoHint').is_visible()
+        shot('updates')
+        q('apply').click()
+        assert page.evaluate("(o=>[o.nodesEvery,o.geoEvery,o.hour,o.fetch].join())(calls.at(-1).options)")=='7,0,23,proxy' and q('apply').is_disabled()
+        q('ownRules').locator('summary').click()
+        q('geositeURL').fill('https://rules.example.org/geosite.dat')
+        shot('own-rules')
+        q('update').click()
+        assert page.evaluate("calls.at(-1).action+calls.at(-1).options.geositeURL")=='geohttps://rules.example.org/geosite.dat'
+        assert 'geosite:netflix' in q('message').text_content()
+        shot('geo')
+        page.locator('[data-tab=general]').click()
+        q('change').click()
+        assert page.locator('.node').count()==3 and page.locator('#rows h3').count()==2 and not page.locator('#rows b').count()
+        assert row('香港 01').locator('em').count()==1 and row('日本 02').locator('em').count()==0
+        # The node in use has no button to use it.
+        assert row('香港 01').locator('button').count()==2 and row('日本 02').locator('button').count()==3
+        assert not q('groupNodes').is_visible() and q('source').input_value()=='https://example.org/token'
+        shot('list')
+        q('testAll').click()
+        page.wait_for_function("calls.filter(c=>c.action==='try').length===3")
+        page.wait_for_timeout(100)
+        assert page.evaluate("calls.filter(c=>c.action==='try').map(c=>c.id).join()")=='one,two,three'
+        assert cell('香港 01')=='182 ms' and cell('日本 02')=='95 ms' and 'ms' not in cell('Test <b>')
+        assert 'danger' in row('Test <b>').locator('[data-try]').get_attribute('class')
+        shot('tested')
+        # One after the other, and stopping keeps what is known.
+        page.evaluate("()=>{calls.length=0;gate=new Promise(r=>window.open_gate=r)}")
+        q('testAll').click()
+        page.wait_for_timeout(100)
+        assert page.evaluate("calls.length")==1 and cell('香港 01')=='…' and cell('日本 02')=='95 ms'
+        q('testAll').click()
+        page.evaluate("open_gate();gate=null")
+        page.wait_for_timeout(150)
+        assert page.evaluate("calls.length")==1 and cell('香港 01')=='182 ms' and cell('日本 02')=='95 ms'
+        # Single tests wait for each other as well.
+        page.evaluate("()=>{calls.length=0;gate=new Promise(r=>window.open_gate=r)}")
+        for name in ['日本 02','香港 01']:row(name).locator('[data-try]').click()
+        page.wait_for_timeout(100)
+        assert page.evaluate("calls.map(c=>c.id).join()")=='three' and cell('香港 01')=='…'
+        page.evaluate("open_gate();gate=null")
+        page.wait_for_timeout(150)
+        assert page.evaluate("calls.map(c=>c.id).join()")=='three,one' and cell('香港 01')=='182 ms'
+        page.evaluate("calls.length=0;calls.push({id:'one'})")
+        # The search narrows both the list and the test.
+        q('find').fill('日本')
+        assert page.locator('.node').count()==1
+        q('testAll').click()
+        page.wait_for_timeout(150)
+        assert page.evaluate("calls.map(c=>c.id).join()")=='one,three'
+        q('find').fill('nothing')
+        assert q('empty').is_visible()
+        q('find').fill('')
+        # Switching sends only the node, even with other changes pending.
+        page.locator('[data-tab=general]').click()
+        q('mode').select_option('global')
+        q('failover').check()
+        assert q('failoverHint').is_visible()
+        q('change').click()
+        page.evaluate("calls.length=0")
+        row('日本 02').locator('button').nth(1).click()
+        page.wait_for_function("calls.some(c=>c.action==='state')",timeout=6000)
+        page.wait_for_timeout(150)
+        first=page.evaluate("calls[0]")
+        assert first=={'action':'use','id':'three'} and row('日本 02').locator('em').count()==1 and row('香港 01').locator('em').count()==0
+        assert q('message').is_visible() and q('message').get_attribute('class')==''
+        page.locator('[data-tab=general]').click()
+        assert q('mode').input_value()=='global' and q('failover').is_checked() and q('apply').is_enabled() and q('nodeName').text_content()=='日本 02'
+        q('apply').click()
+        assert page.evaluate("calls.at(-1).options.failover&&calls.at(-1).options.selected==='three'") and q('apply').is_disabled()
+        # An automatic update may move to another node while the page is open.
+        if locale=='en':
+            page.evaluate("sample.options={...sample.options,selected:'two'};sample.active='Test <b>1</b>'")
+            q('mode').select_option('custom')
+            page.evaluate("refreshState()")
+            assert 'Test <b>1</b>' in q('active').text_content() and q('nodeName').text_content()=='Test <b>1</b>' and q('mode').input_value()=='custom'
+            q('apply').click()
+            assert page.evaluate("calls.at(-1).options.selected")=='two'
+            page.evaluate("sample.options={...sample.options,selected:'three',mode:'global'};sample.active='日本 02'")
+        # The router changed to a standby node.
+        page.evaluate("sample.standby='one'")
+        page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)
+        assert '日本 02' in q('standbyNote').text_content() and '香港 01' in q('active').text_content()
+        shot('standby')
+        q('change').click()
+        assert row('香港 01').locator('em').count()==1 and row('日本 02').locator('em').count()==1
+        # Either can be chosen now.
+        assert row('香港 01').locator('button').count()==3 and row('日本 02').locator('button').count()==3
+        shot('standby-list')
+        page.set_viewport_size({'width':930,'height':640})
+        shot('wide')
+        # A saved node shows up in the list instead of becoming a draft.
+        row('日本 02').locator('button').nth(2).click()
+        q('nName').fill('新节点')
+        q('saveNode').click()
+        assert row('新节点').is_visible() and q('message').is_visible()
+        assert q('selected').input_value()=='three'
+        page.locator('[data-tab=network]').click()
+        q('remote').fill('9.9.9.9')
+        q('apply').click()
+        assert page.evaluate("calls.at(-1).options.selected")=='three'
+        page.locator('[data-tab=nodes]').click()
+        # Every subscription can be updated from the list, or next to its date below.
+        page.evaluate("calls.length=0")
+        q('group').select_option('sub1')
+        page.wait_for_timeout(100)
+        q('quick').click()
+        page.wait_for_timeout(150)
+        assert page.evaluate("calls.find(c=>c.action==='import')")=={'action':'import','group':'sub1','source':'','name':''}
+        page.evaluate("calls.length=0;sample.nodes=sample.nodes.filter(n=>n.id!=='old')")
+        assert page.locator('#rows h3 button').count()==1
+        page.locator('#rows h3 button').click()
+        page.wait_for_timeout(150)
+        assert page.evaluate("calls.find(c=>c.action==='import')")=={'action':'import','group':'sub1','source':'','name':''}
+        assert q('message').is_visible() and row('旧节点').is_visible()
+        shot('updated')
+        # Same selected and standby IDs. Refresh the list, keep unsaved inputs,
+        # and report a failed reload even with only scheduled GEO updates on.
+        page.evaluate("sample.nodes=sample.nodes.filter(n=>n.id!=='old');refreshState()")
+        assert row('旧节点').count()==0
+        page.locator('[data-tab=general]').click()
+        q('failover').uncheck()
+        page.locator('[data-tab=network]').click()
+        q('nodesEvery').select_option('0')
+        q('geoEvery').select_option('1')
+        q('apply').click()
+        q('remote').fill('8.8.8.8')
+        page.evaluate("sample.status='core';refreshState()")
+        assert q('remote').input_value()=='8.8.8.8'
+        page.locator('[data-tab=general]').click()
+        assert not q('enabled').is_checked() and 'Xray' in q('status').text_content()
+        page.evaluate("sample.nodes=[];sample.groups=[];sample.standby='';sample.options.selected='';sample.active='';sample.status='off'")
+        page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)
+        assert q('addLinks').is_visible() and not q('nodeRow').is_visible()
+        page.locator('[data-tab=nodes]').click()
+        assert not q('list').is_visible() and q('addGroup').is_visible()
+        shot('empty')
+        assert not errors,errors
+        print(locale,'list ok')
+        page.close()
+    browser.close()

@@ -1,0 +1,111 @@
+"""Check which routers the installer accepts, and which package each one gets."""
+from pathlib import Path
+import os
+import subprocess
+import tempfile
+
+script = (Path(__file__).resolve().parents[1] / 'scripts/preflight.sh').read_text()
+
+others = [p for p in os.environ['PATH'].split(os.pathsep) if not any(os.path.exists(f'{p}/{t}') for t in ('nft', 'iptables'))]
+
+
+def check(arch, model, tools=('nft', 'iptables'), ui='luci', *, board='x', flash=99999, ram=90000, broken=(), online=False, tmp_space=99999, total=128000, profile=False):
+    with tempfile.TemporaryDirectory() as tmp:
+        root, bin = Path(tmp), Path(tmp) / 'bin'
+        bin.mkdir()
+        for name in ('jsonfilter', 'ubus', 'ip', 'id', 'df', *tools):
+            (bin / name).write_text({'id': '#!/bin/sh\necho 0\n', 'df': f'#!/bin/sh\nsize={flash}\n[ "$2" = /tmp ] && size={tmp_space}\necho x 0 0 "$size" 1% /\n'}.get(name, '#!/bin/sh\n'))
+            if name == 'nft':
+                (bin / name).write_text('#!/bin/sh\n[ "$*" = "-c -f -" ] && grep -q "table ip q_lite_try"\n')
+            if name == 'iptables':
+                (bin / name).write_text('#!/bin/sh\n[ "$1 $2 $3 $5" = "-w 3 -t -S" ] || exit 1\n'
+                                        'case "$4" in filter|nat) ;; *) exit 1;; esac\n')
+            if name in broken:
+                (bin / name).write_text("#!/bin/sh\nexit 1\n")
+            (bin / name).chmod(0o755)
+        files = {'/etc/openwrt_release': f"DISTRIB_ARCH='{arch}'\n", '/tmp/sysinfo/model': model + '\n', '/tmp/sysinfo/board_name': board + '\n',
+                 '/etc/init.d/rpcd': '', '/etc/ssl/certs/ca-certificates.crt': 'x', '/proc/meminfo': f'MemTotal: {total} kB\nMemAvailable: {ram} kB\n'}
+        text = (Path(__file__).resolve().parents[1] / 'install.sh').read_text() if online else script
+        for name, body in files.items():
+            path = root / ('files' + name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+            path.chmod(0o755)
+            text = text.replace(name, str(path))
+        for name, path in (('luci', '/www/luci-static/resources'), ('gl', '/usr/lib/oui-httpd/rpc')):
+            if ui == name:
+                (root / ('files' + path)).mkdir(parents=True)
+            text = text.replace(path, str(root / ('files' + path)))
+        if profile:
+            text += '\necho "tier $tier"; exit 0'
+        args = [text, 'install.sh', '--check'] if online else [text + '\necho "platform $platform"']
+        out = subprocess.run(['sh', '-c', *args], env=dict(os.environ, PATH=os.pathsep.join([str(bin), *others])),
+                             capture_output=True, text=True).stdout.split('\n')
+        return out[-2]
+
+
+a53, qsdk = 'aarch64_cortex-a53', 'aarch64_cortex-a53_neon-vfpv4'
+for model in ('GL-E750', 'GL-E750V2', 'GL-E750 V2'):
+    assert check('mips_24kc', 'GL.iNet ' + model) == 'platform mips', model
+# MIPS requires nft even if iptables is available.
+assert check('mips_24kc', 'GL.iNet GL-E750', tools=('iptables',)) == 'Q ERROR nft'
+for arch, model in (
+    (a53, 'GL.iNet GL-MT3000'), (a53, 'GL.iNet GL-MT6000'),
+    (qsdk, 'GL.iNet GL-BE3600'), (qsdk, 'GL.iNet GL-BE6500'),
+    (qsdk, 'GL.iNet GL-BE9300'), (qsdk, 'GL.iNet BE9300'),
+):
+    assert check(arch, model) == 'platform arm64', model
+assert check(a53, 'GL-MT3000', tools=('iptables',), ui='gl') == 'platform arm64'
+assert check(a53, 'GL-MT3000', tools=()) == 'Q ERROR nft' and check(a53, 'GL-MT3000', ui='') == 'Q ERROR luci'
+assert check('mips_24kc', 'GL.iNet GL-MT3000') == 'Q ERROR model' and check(a53, 'Other') == 'Q ERROR model'
+assert check('arm_cortex-a7', 'GL.iNet GL-MT3000') == 'Q ERROR model'
+
+# Coverage for cellular and travel routers, plus future IDs in either field.
+for model in ('GL-XE300', 'GL-AR750S-Ext', 'GL-AR300M'):
+    assert check('mips_24kc', model) == 'platform mips', model
+for model in ('GL-X3000', 'GL-XE3000', 'GL-E5800', 'GL-X2000', 'GL-MT3600BE', 'GL-BE10000'):
+    assert check(a53, 'GL.iNet ' + model) == 'platform arm64', model
+assert check('aarch64_cortex-a72', 'Unknown', board='glinet,gl-xyz9000') == 'platform arm64'
+assert check('aarch64_generic', 'GL.iNet GL-XYZ9000') == 'platform arm64'
+assert check(a53, 'Other GL-MT3000') == 'Q ERROR model'
+assert check(a53, 'GL-E750V2') == 'Q ERROR model'
+for abi, model in [('mipsel_24kc', 'GL-MG1300'), ('mips_siflower', 'GL-SFT1200')]:
+    for backend in ('nft', 'iptables'):
+        assert check(abi, model, tools=(backend,)) == 'platform mipsel'
+    assert check(abi, model, online=True).startswith('检查通过')
+    assert check(abi, model, tools=()) == 'Q ERROR nft'
+    assert check('mips_24kc', model) == 'Q ERROR model'
+assert check('mips_siflower', 'Unknown', board='glinet,gl-sft1200') == 'platform mipsel'
+assert check('mips_siflower', 'GL-MG1300') == 'Q ERROR model'
+assert check('mipsel_24kc', 'GL-E750') == 'Q ERROR model'
+assert check('mipsel_24kc', 'GL-MG1300', board='glinet,gl-e750') == 'Q ERROR model'
+assert check('mipsel_24kc', 'GL-MT1300', flash=32768).startswith('Q ERROR flash')
+assert check('mipsel_74kc', 'GL-MG1300') == 'Q ERROR arch'
+assert check('arm_cortex-a7', 'GL-X2000') == 'Q ERROR model'
+assert check('mips_24kc', 'GL-X750', flash=16384) == 'Q ERROR flash 16384 KiB available, 44800 KiB required'
+assert check(a53, 'GL-X3000', ram=24575) == 'Q ERROR ram 24575 KiB available, 24576 KiB required'
+assert check('mips_24kc', 'GL-XE300', broken=('nft',)) == 'Q ERROR nft'
+assert check(a53, 'GL-X3000', broken=('nft',)) == 'platform arm64'
+assert check(a53, 'GL-X3000', broken=('nft', 'iptables')) == 'Q ERROR iptables'
+
+assert check(a53, 'GL Technologies, Inc. BE3600', board='qcom,ipq5332') == 'platform arm64'
+assert check('mips_24kc', 'GL Technologies, Inc. GL-BE3600') == 'Q ERROR model'
+assert check(a53, 'Other Technologies, Inc. BE3600') == 'Q ERROR model'
+assert check(a53, 'GL-X3000', flash=44800, ram=24576) == 'platform arm64'
+assert check(a53, 'GL-X3000', online=True, ram=32767) == 'Q ERROR ram 32767 KiB available, 32768 KiB required'
+assert check(a53, 'GL-X3000', online=True, tmp_space=15599) == 'Q ERROR tmp 15599 KiB available, 18432 KiB required'
+
+for model in ('GL-A1300', 'GL-AX1800', 'GL-AXT1800'):
+    for abi in ('arm_cortex-a7', 'arm_cortex-a7_neon-vfpv4'):
+        assert check(abi, model, tools=('iptables',)) == 'platform arm32'
+        assert check(abi, model, tools=('nft',)) == 'platform arm32'
+    assert check('mips_24kc', model) == 'Q ERROR model'
+assert check('arm_cortex-a7', 'Unknown', board='glinet,gl-a1300') == 'platform arm32'
+assert check('arm_cortex-a7', 'GL-AX1800', tools=()) == 'Q ERROR nft'
+assert check('arm_cortex-a7', 'GL-E750') == 'Q ERROR model'
+assert check('arm_cortex-a72', 'GL-AX1800') == 'Q ERROR arch'
+assert check('arm_cortex-a7', 'GL-AXT1800', online=True).startswith('检查通过')
+for abi, model in [('arm_cortex-a7', 'GL-AXT1800'), (a53, 'GL-MT3000'), ('mips_24kc', 'GL-E750'), ('mipsel_24kc', 'GL-MG1300')]:
+    assert check(abi, model, total=196607, profile=True) == 'tier lite'
+    assert check(abi, model, total=196608, ram=32768, profile=True) == 'tier full'
+    assert check(abi, model, total=256000, flash=49151).startswith('Q ERROR flash')

@@ -1,0 +1,206 @@
+active	Active node	当前节点	目前節點
+none	No node selected	尚未选择节点	尚未選擇節點
+off	Off	未运行	未執行
+running	Running	运行中	執行中
+waiting	Waiting for network	等待网络就绪	等待網路就緒
+starting	Starting Xray…	正在启动 Xray…	正在啟動 Xray…
+config	Check the node and LAN address	请检查节点与局域网地址	請檢查節點與區域網路位址
+core	Xray stopped. Check the node and rules.	Xray 已退出，请检查节点和规则。	Xray 已結束，請檢查節點和規則。
+timeout	Startup timed out	启动超时	啟動逾時
+tproxy	This firmware has no TPROXY module. Install iptables-mod-tproxy or kmod-nft-tproxy, or turn off UDP proxy.	固件缺少 TPROXY 模块。请安装 iptables-mod-tproxy 或 kmod-nft-tproxy，或关闭 UDP 接管。	韌體缺少 TPROXY 模組。請安裝 iptables-mod-tproxy 或 kmod-nft-tproxy，或關閉 UDP 接管。
+bridge	Bridge filtering is on, so UDP cannot be proxied. Run sysctl -w net.bridge.bridge-nf-call-iptables=0 on the router and try again, or turn off UDP proxy.	路由器开启了网桥过滤，无法代理 UDP。请在路由器终端运行 sysctl -w net.bridge.bridge-nf-call-iptables=0 后重试，或关闭 UDP 接管。	路由器開啟了橋接過濾，無法代理 UDP。請在路由器終端機執行 sysctl -w net.bridge.bridge-nf-call-iptables=0 後重試，或關閉 UDP 接管。
+firewall	Firewall setup failed. Check UDP support and rule conflicts.	防火墙启动失败，请检查 UDP 支持或规则冲突。	防火牆啟動失敗，請檢查 UDP 支援或規則衝突。
+test	Test Google	检测 Google	測試 Google
+import	Import	导入	匯入
+refresh	Update subscription	更新订阅	更新訂閱
+source	Subscription URL	订阅地址	訂閱網址
+nodes	No compatible node. Use VLESS + REALITY + Vision over TCP.	没有兼容节点。请使用 TCP 上的 VLESS + REALITY + Vision。	沒有相容節點。請使用 TCP 上的 VLESS + REALITY + Vision。
+added	Imported	已导入	已匯入
+skipped	Skipped	已跳过	已略過
+select	Select a node	选择节点	選擇節點
+node	Nodes	节点	節點
+route	Routing	流量分流	流量分流
+split	Bypass mainland China	绕过大陆	繞過中國大陸
+global	Global proxy	全局代理	全域代理
+custom	Custom	自定义	自訂
+splitHint	Mainland domains and IPs connect directly. Other traffic uses the node.	大陆域名和 IP 直连，其余走节点。	中國大陸網域和 IP 直連，其餘經過節點。
+globalHint	Public IPv4 traffic and DNS use the node.	公网 IPv4 流量和 DNS 走节点。	公網 IPv4 流量和 DNS 經過節點。
+customHint	One domain per line, including subdomains. Proxy rules take priority.	每行一个域名，包含子域名。代理列表优先。	每行一個網域，包含子網域。代理清單優先。
+directDomains	Direct domains	直连域名	直連網域
+proxyDomains	Proxy domains	代理域名	代理網域
+fallback	Other domains and IPs	其他域名和 IP	其他網域和 IP
+direct	Direct	直连	直連
+proxy	Proxy	代理	代理
+local	Direct DNS · IPv4	直连 DNS · IPv4	直連 DNS · IPv4
+remote	Proxy DNS · IPv4	代理 DNS · IPv4	代理 DNS · IPv4
+scope	LAN IPv4 only. IPv6 and browser DoH bypass DNS rules. A stopped service restores direct access.	只接管局域网 IPv4。IPv6 和浏览器加密 DNS 不受 DNS 规则控制。停止后恢复直连。	僅接管區域網路 IPv4。IPv6 和瀏覽器加密 DNS 不受 DNS 規則控制。停止後恢復直連。
+udp	Proxy UDP via TPROXY	通过 TPROXY 接管 UDP	透過 TPROXY 接管 UDP
+udpHint	With UDP proxy off, QUIC is blocked so that browsers use proxied TCP, unless all traffic is direct. Other UDP except DNS travels directly.	关闭后会拦截 QUIC，让浏览器改用走代理的 TCP，全部直连时除外。除 DNS 外，其他 UDP 会直连。	關閉後會攔截 QUIC，讓瀏覽器改用走代理的 TCP，全部直連時除外。除 DNS 外，其他 UDP 會直連。
+dnsTCP	Proxy DNS over TCP only	代理 DNS 只用 TCP	代理 DNS 只用 TCP
+dnsTCPHint	Leave this off normally. Q Lite tests UDP DNS at startup. Turn it on if lookups become slow later.	平时不用打开。Q Lite 启动时会检测 UDP DNS，如果之后解析变慢再打开。	平時不用開啟。Q Lite 啟動時會檢測 UDP DNS，如果之後解析變慢再開啟。
+quic	Allow QUIC (UDP 443)	允许 QUIC（UDP 443）	允許 QUIC（UDP 443）
+quicHint	Keep this off on slower routers such as the E750. Browsers switch to TCP, which uses far less CPU.	E750 等性能较弱的路由器建议关闭。浏览器会改用 TCP，占用的 CPU 少得多。	E750 等效能較弱的路由器建議關閉。瀏覽器會改用 TCP，耗用的 CPU 少得多。
+quicHintFull	Best left off. Proxied QUIC is encrypted packet by packet and takes over ten times the CPU of TCP. With it off, browsers use proxied TCP. QUIC to mainland addresses is not affected when bypassing mainland China.	建议关闭。走代理的 QUIC 要逐包重新加密，占用的 CPU 是 TCP 的十倍以上。关闭后浏览器会改用 TCP。绕过大陆时，直连大陆的 QUIC 不受影响。	建議關閉。走代理的 QUIC 要逐包重新加密，耗用的 CPU 是 TCP 的十倍以上。關閉後瀏覽器會改用 TCP。繞過大陸時，直連大陸的 QUIC 不受影響。
+boot	Start on boot	开机自动运行	開機自動執行
+delay	Delay after network is ready (s)	网络就绪后延迟启动（秒）	網路就緒後延遲啟動（秒）
+geo	Geo rules	Geo 规则库	Geo 規則庫
+builtin	Bundled Lite rules	内置 Lite 规则	內建 Lite 規則
+downloaded	Downloaded Lite rules	已下载的 Lite 规则	已下載的 Lite 規則
+update	Update rules	更新规则	更新規則
+reset	Use bundled rules	恢复内置规则	還原內建規則
+pending	Choose a node and apply your changes.	选好节点后点击应用。	選好節點後按下套用。
+apply	Apply	应用	套用
+busy	Another action is in progress.	上一个操作仍在执行。	上一個操作仍在執行。
+url	Enter a valid HTTPS URL or node link.	请输入有效的 HTTPS 地址或节点链接。	請輸入有效的 HTTPS 網址或節點連結。
+size	Up to 1 MiB and 256 nodes per group.	单个订阅最大 1 MiB，每组最多 256 个节点。	單一訂閱最大 1 MiB，每組最多 256 個節點。
+fetch	Download failed. Check URL, connection and time.	下载失败，请检查地址、网络和设备时间。	下載失敗，請檢查網址、網路和裝置時間。
+settings	Check node, DNS addresses, domains and delay (0–180).	请检查节点、DNS 地址、域名和延迟秒数（0–180）。	請檢查節點、DNS 位址、網域和延遲秒數（0–180）。
+check	Google did not return HTTPS 204 via the active node.	当前节点访问 Google 未返回 HTTPS 204。	目前節點存取 Google 未回傳 HTTPS 204。
+service	Service unavailable. Refresh or sign in again.	服务不可用，请刷新页面或重新登录。	服務無法使用，請重新整理或重新登入。
+disk	Could not read or save settings. Check free space.	读写配置失败，请检查剩余空间。	讀寫設定失敗，請檢查剩餘空間。
+geoError	Rule verification failed. Current rules kept.	规则校验失败，已保留原规则。	規則驗證失敗，已保留原規則。
+udpError	UDP needs iptables or nft, and policy routing.	接管 UDP 需要 iptables 或 nft，以及策略路由。	接管 UDP 需要 iptables 或 nft，以及策略路由。
+general	General	常规	一般
+network	DNS & GEO	DNS 与 GEO	DNS 與 GEO
+diagnostics	Diagnostics	诊断	診斷
+enable	Enable Q Lite	启用 Q Lite	啟用 Q Lite
+details	Details	详情	詳情
+new	Add node	手动添加	手動新增
+subscription	Subscription	订阅	訂閱
+use	Select this node	选用节点	選用節點
+privacy	Links and UUIDs grant access. Keep them out of screenshots.	链接和 UUID 可用于连接，请勿截图分享。	連結和 UUID 可用於連線，請勿截圖分享。
+back	‹ Back	‹ 返回	‹ 返回
+copyHint	Changes are saved as a local copy. Updates keep your edits.	修改后另存为本地副本，更新订阅不会覆盖。	修改後另存為本機副本，更新訂閱不會覆蓋。
+delete	Delete	删除	刪除
+confirmDelete	Delete this manual node?	删除这个手动节点？	刪除這個手動節點？
+saveNode	Save node	保存节点	儲存節點
+copyNode	Save a copy	另存副本	另存副本
+manual	Manual	手动	手動
+Name	Name	名称	名稱
+Host	Server	服务器地址	伺服器位址
+Port	Port	端口	連接埠
+UUID	UUID	UUID	UUID
+SNI	Server name (SNI)	服务器名称（SNI）	伺服器名稱（SNI）
+Key	REALITY public key	REALITY 公钥	REALITY 公鑰
+ShortID	Short ID	Short ID	Short ID
+Fingerprint	Fingerprint	指纹	指紋
+fpAuto	This fingerprint is unreliable with REALITY. Q Lite connects as chrome.	此指纹无法稳定用于 REALITY，Q Lite 会改用 chrome 连接。	此指紋無法穩定用於 REALITY，Q Lite 會改用 chrome 連線。
+fpOld	Newer REALITY servers refuse this fingerprint. If the node fails, use chrome.	新版 REALITY 服务端会拒绝此指纹。连不上时请改用 chrome。	新版 REALITY 伺服器會拒絕此指紋。無法連線時請改用 chrome。
+Spider	SpiderX	SpiderX	SpiderX
+invalidNode	Check the address, port, UUID, SNI, public key and Short ID.	请检查服务器地址、端口、UUID、SNI、公钥和 Short ID。	請檢查伺服器位址、連接埠、UUID、SNI、公鑰和 Short ID。
+duplicate	This node already exists.	节点已存在。	節點已存在。
+inUse	Switch nodes or stop Q Lite and disable autostart before deleting.	请先切换节点并应用，或停止服务并关闭开机自启后再删除。	請先切換節點並套用，或停止服務並關閉開機自動啟動後再刪除。
+ruleOrigin	Rule source	规则来源	規則來源
+installed	Installed	安装时间	安裝時間
+updated	Last updated	更新时间	更新時間
+safeLog	The report contains recent actions, service states and router counters. Addresses, UUIDs and browsing history are excluded.	报告仅含近期操作、运行状态和整机计数，不含地址、UUID 或浏览记录。	報告僅含近期操作、執行狀態和整機計數，不含位址、UUID 或瀏覽紀錄。
+log	Diagnostic log	诊断日志	診斷日誌
+report	View log	查看日志	查看日誌
+download	Download .txt	下载 .txt	下載 .txt
+savedOnly	Settings saved. Q Lite is off.	设置已保存，Q Lite 当前未运行。	設定已儲存，Q Lite 目前未執行。
+applied	Settings applied successfully.	设置已成功应用。	設定已成功套用。
+chooseFirst	Add or select a node first.	请先添加或选择节点。	請先新增或選擇節點。
+pendingGeo	Apply to reload the rules.	点击应用以重新加载规则。	按下套用以重新載入規則。
+dnsCheck	Test DNS	检测 DNS	測試 DNS
+dnsFail	The Q Lite resolver returned no IPv4 address for Google.	Q Lite 未能解析 Google 的 IPv4 地址。	Q Lite 無法解析 Google 的 IPv4 位址。
+snapshot	Applied copy	已应用副本	已套用副本
+dnsLocal	The router answered locally. DNS was not tested.	路由器从本机记录返回了结果，未测到 DNS。	路由器從本機紀錄回傳了結果，未測到 DNS。
+reloading	Settings saved. Waiting for Q Lite to start…	已保存，正在等待 Q Lite 启动…	已儲存，正在等候 Q Lite 啟動…
+saving	Saving settings…	正在保存设置…	正在儲存設定…
+savedNode	Saved node	已保存的节点	已儲存的節點
+current	Current	当前	目前
+taken	Proxied	已接管	已接管
+allowed	Allowed	允许	允許
+blocked	Blocked	禁止	禁止
+proxyBlocked	Blocked when proxied	走代理时禁止	走代理時禁止
+group	Group	分组	群組
+groupName	Group name	分组名称	群組名稱
+autoName	Use the subscription domain	留空使用订阅域名	留空使用訂閱網域
+addGroup	Add subscription	添加订阅	新增訂閱
+deleteGroup	Delete subscription	删除订阅	刪除訂閱
+confirmGroup	Delete this subscription and all its nodes? Manual nodes will be kept.	删除此订阅和组内全部节点？手动节点会保留。	刪除此訂閱和群組內的所有節點？手動節點會保留。
+replaceGroup	Replace the URL and update this group? Other subscriptions will be kept.	更换此组的订阅地址并更新节点？其他订阅不受影响。	更換此群組的訂閱網址並更新節點？其他訂閱不受影響。
+invalidGroup	This group has changed. Reload the page.	分组已变更，请刷新页面。	群組已變更，請重新整理頁面。
+invalidName	Enter a group name of 1–64 characters.	请输入 1 至 64 个字符的分组名称。	請輸入 1 至 64 個字元的群組名稱。
+groupExists	That URL or group name is already in use.	订阅地址或分组名称已被使用。	訂閱網址或群組名稱已被使用。
+groupLimit	Up to 16 subscriptions and 512 nodes in total.	最多 16 个订阅，节点总数上限为 512 个。	最多 16 個訂閱，節點總數上限為 512 個。
+rename	Rename	重命名	重新命名
+renamed	Group renamed.	分组已重命名。	群組已重新命名。
+deleted	Subscription deleted.	订阅已删除。	訂閱已刪除。
+link	VLESS link	VLESS 链接	VLESS 連結
+importLink	Import link	导入链接	匯入連結
+testing	Testing…	检测中…	測試中…
+googleOK	Google reachable via the current node	当前节点可访问 Google	目前節點可存取 Google
+elapsed	Total time	总耗时	總耗時
+dnsOK	DNS lookup succeeded	DNS 解析成功	DNS 解析成功
+answers	IPv4 answers	IPv4 记录数	IPv4 記錄數
+dnsHelp	Queries www.google.com through Q Lite’s DNS listener. Cached answers are possible.	通过 Q Lite 的 DNS 端口查询 www.google.com，结果可能来自缓存。	透過 Q Lite 的 DNS 連接埠查詢 www.google.com，結果可能來自快取。
+googleHelp	Includes the HTTPS handshake and response. This is not a ping.	耗时包含 HTTPS 握手和响应，与 ping 延迟不同。	耗時包含 HTTPS 交握與回應，與 ping 延遲不同。
+emptyGroup	No nodes yet	暂无节点	尚無節點
+noSub	Add an HTTPS subscription or switch to Manual to paste a VLESS link.	添加 HTTPS 订阅，或在手动组粘贴 VLESS 链接。	新增 HTTPS 訂閱，或在手動群組貼上 VLESS 連結。
+restoreURL	Could not load this subscription. Reopen the group to try again.	读取订阅失败，请重新选择分组。	讀取訂閱失敗，請重新選擇群組。
+nodeCount	Nodes in group	组内节点数	群組節點數
+change	Change	更换	更換
+failover	Use another node when this one fails	节点断线时自动切换	節點斷線時自動切換
+failoverHint	Q Lite opens a page through the node every 30 seconds. After three failures in a row it moves to the first node in the list that works, and returns once your node has been stable for a few minutes.	每 30 秒通过节点打开一次网页。连续失败 3 次后，按列表顺序换到第一个能用的节点。原节点稳定恢复几分钟后自动切回。	每 30 秒透過節點開啟一次網頁。連續失敗 3 次後，依清單順序換到第一個可用的節點。原節點穩定恢復幾分鐘後自動切回。
+standbyNote	%s cannot be reached. A standby node is in use. Q Lite returns to your node once it is stable again.	%s 连不上，已临时换到备用节点。恢复稳定后会自动切回。	%s 無法連線，已暫時換到備用節點。恢復穩定後會自動切回。
+inStandby	Standby in use	备用中	備用中
+chosen	Your node	原节点	原節點
+switch	Use	使用	使用
+switching	Switching node…	正在切换节点…	正在切換節點…
+switched	Node switched.	已切换节点。	已切換節點。
+chosenOnly	Node selected. Q Lite is off.	已选择节点，Q Lite 当前未运行。	已選擇節點，Q Lite 目前未執行。
+pickNode	Press Use next to a node.	点节点旁边的「使用」即可切换。	按節點旁的「使用」即可切換。
+find	Search nodes	搜索节点	搜尋節點
+noMatch	No node matches.	没有匹配的节点。	沒有符合的節點。
+testAll	Test all	全部测试	全部測試
+stopTest	Stop	停止	停止
+try	Test	测试	測試
+down	Failed	不通	不通
+manage	Subscriptions	管理订阅	管理訂閱
+myDirect	Always direct	我的直连	我的直連
+myProxy	Always proxied	我的代理	我的代理
+listHint	One entry per line: a domain with its subdomains, an IPv4 range such as 203.0.113.0/24, a Geosite category such as geosite:netflix or a GeoIP category such as geoip:telegram. Proxy entries take priority. With a domain or geosite entry under Always proxied, Xray forwards mainland traffic instead of the kernel, which takes more CPU.	每行一条，可以填域名（包含子域名）、IPv4 段（如 203.0.113.0/24）、Geosite 分类（如 geosite:netflix）或 GeoIP 分类（如 geoip:telegram）。代理优先于直连。绕过大陆时，「我的代理」里有域名或 geosite 分类的话，大陆流量改由 Xray 转发，占用的 CPU 会多一些。	每行一條，可以填網域（包含子網域）、IPv4 網段（如 203.0.113.0/24）、Geosite 分類（如 geosite:netflix）或 GeoIP 分類（如 geoip:telegram）。代理優先於直連。繞過大陸時，「我的代理」裡有網域或 geosite 分類的話，大陸流量改由 Xray 轉發，耗用的 CPU 會多一些。
+customHintFull	Only your own lists count. Everything else follows the setting below.	只按下面两个列表分流，其余流量按「其他域名和 IP」处理。	只按下面兩個清單分流，其餘流量按「其他網域和 IP」處理。
+builtinFull	Bundled full rules	内置完整规则	內建完整規則
+downloadedFull	Downloaded full rules	已下载的完整规则	已下載的完整規則
+entry	Not a domain, IPv4 range or known category:	无法识别的条目，请检查域名、IPv4 段或分类名：	無法識別的條目，請檢查網域、IPv4 網段或分類名：
+listSize	Up to 512 entries and 16 KB per list.	每个列表最多 512 条、16 KB。	每個清單最多 512 條、16 KB。
+geoEntry	These rules lack a category that is needed. Current rules kept. Missing:	这份规则缺少需要的分类，已保留当前规则。缺少：	這份規則缺少需要的分類，已保留目前規則。缺少：
+exceptions	Exceptions (optional)	例外规则（可选）	例外規則（可選）
+gone	The node in use has changed or left the subscription. Q Lite keeps using the old copy until you choose a node.	正在使用的节点已变更或不在订阅里，目前仍在用旧的副本，请重新选择节点。	正在使用的節點已變更或不在訂閱裡，目前仍在用舊的副本，請重新選擇節點。
+quick	Refresh	刷新	重新整理
+geoHint	Geosite sorts domains, GeoIP sorts addresses. Bypassing mainland China relies on their cn categories. Your own lists can use any other category.	Geosite 给域名分类，GeoIP 给 IP 分类。绕过大陆靠其中的 cn 分类判断直连，其他分类可以写进自己的直连和代理列表。	Geosite 給網域分類，GeoIP 給 IP 分類。繞過大陸靠其中的 cn 分類判斷直連，其他分類可以寫進自己的直連和代理清單。
+categories	categories	个分类	個分類
+ownRules	Custom rule files (optional)	自定义规则文件（可选）	自訂規則檔案（可選）
+ownFiles	Custom files	自定义文件	自訂檔案
+ownRulesHint	Addresses of .dat files for Xray, up to 32 MB each. Leave one empty to use MetaCubeX. Press Update rules to load them. Geosite must have the category cn, GeoIP must have cn and private. There is no checksum, so only use sources you trust.	填 Xray 用的 .dat 文件链接，每个最大 32 MB，留空就用 MetaCubeX。填好后点「更新规则」生效。Geosite 必须有 cn 分类，GeoIP 必须有 cn 和 private。没有校验和，请只用信得过的来源。	填 Xray 用的 .dat 檔案連結，每個最大 32 MB，留空就用 MetaCubeX。填好後按「更新規則」生效。Geosite 必須有 cn 分類，GeoIP 必須有 cn 和 private。沒有校驗和，請只用信得過的來源。
+updates	Updates	更新	更新
+fetchBy	Download through	下载方式	下載方式
+fetchAuto	Automatic	自动	自動
+fetchProxy	Proxy only	只走代理	只走代理
+fetchDirect	Direct only	只直连	只直連
+fetchHint	Applies to subscriptions and rules. Automatic: while Q Lite is on, the current node goes first and a direct connection second. While it is off, the router connects directly.	用于更新订阅和规则。自动：Q Lite 运行时先走当前节点，不通再直连；没运行时直接连接。	用於更新訂閱和規則。自動：Q Lite 執行時先走目前節點，不通再直連；沒執行時直接連線。
+needProxy	Proxy only needs Q Lite to be running. Turn it on or choose another way to download.	「只走代理」需要 Q Lite 正在运行。请先启用，或换一种下载方式。	「只走代理」需要 Q Lite 正在執行。請先啟用，或換一種下載方式。
+nodesEvery	Refresh subscriptions	自动更新订阅	自動更新訂閱
+geoEvery	Refresh rules	自动更新规则	自動更新規則
+hour	Time of day	更新时间点	更新時間點
+never	Never	关闭	關閉
+daily	Every day	每天	每天
+threeDays	Every 3 days	每 3 天	每 3 天
+weekly	Every week	每周	每週
+autoHint	Runs only while Q Lite is on, in the time zone of the router. A missed update is made up for, and a failed one is tried again after an hour. If the rules or your node changed, proxied connections drop for a few seconds.	只在 Q Lite 运行时进行，按路由器的时区。错过的会补上，失败后隔一小时重试。规则或当前节点有变化时，代理连接会断开几秒。	只在 Q Lite 執行時進行，按路由器的時區。錯過的會補上，失敗後隔一小時重試。規則或目前節點有變化時，代理連線會中斷幾秒。
+moved	Your node has changed. Q Lite moved to the new one with the same name.	当前节点的参数变了，已换到同名的新节点。	目前節點的參數變了，已換到同名的新節點。
+checkUpgrade	Check for updates	检查更新	檢查更新
+upgradeChecking	Checking for updates…	正在检查更新…	正在檢查更新…
+upgradeCurrent	No newer release for this device.	当前机型暂无新版本。	目前機型暫無新版本。
+upgradeConfirm	Upgrade to v%s? Saved settings will be kept. The proxy may pause briefly. Keep the router powered on.	升级到 v%s？已保存的配置会保留，代理可能短暂中断。请保持路由器供电。	升級至 v%s？已儲存的設定會保留，代理可能短暫中斷。請保持路由器供電。
+upgradeDownload	Downloading and verifying the update…	正在下载并校验安装包…	正在下載並驗證安裝包…
+upgradeInstall	Installing… Keep the router powered on.	正在安装，请保持供电。	正在安裝，請保持供電。
+upgradeDone	Upgrade complete. Reload to use the new version.	升级完成，刷新页面即可使用新版本。	升級完成，重新整理頁面即可使用新版本。
+upgradeReload	Reload	刷新页面	重新整理
+upgradeCheckFailed	Cannot get the release. Check GitHub access and the router clock, then check again.	无法获取版本或安装包。请检查 GitHub 连接和系统时间后重试。	無法取得版本或安裝包。請檢查 GitHub 連線和系統時間後重試。
+upgradeVerify	Package verification failed. Nothing was installed.	安装包校验失败，未安装。	安裝包驗證失敗，未安裝。
+upgradeSpace	Not enough free memory or storage. See the installation guide.	可用内存或存储空间不足，请查看安装说明。	可用記憶體或儲存空間不足，請查看安裝說明。
+upgradeFailed	Upgrade failed. Check the installed version and proxy status.	升级失败，请检查版本和代理状态。	升級失敗，請檢查版本和代理狀態。
+upgradeLost	Unable to read upgrade status. Reload to check before retrying.	暂时无法读取升级状态，请刷新页面确认后再试。	暫時無法讀取升級狀態，請重新整理頁面確認後再試。

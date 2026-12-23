@@ -1,0 +1,14 @@
+Q Lite is distributed under GPL-3.0. The corresponding source archive is
+provided alongside the installer. See README.md in that archive for build instructions.
+
+The router packages include a modified build of XTLS/Xray-core
+v26.11.9 (MPL-2.0, see XRAY-LICENSE). Source:
+https://github.com/XTLS/Xray-core/tree/676eaf66f8f05d4d558ee7a74b4736623d3feeb9
+
+Q Lite changes the inbound UDP pipe limit from 16 to 64 KiB. The complete
+modified app/proxyman/inbound/worker.go is included as worker.go under
+MPL-2.0. See scripts/core.py in the corresponding source for build details.
+
+The control binary uses the Go standard library. See GO-LICENSE.
+GeoIP Lite and GeoSite Lite are from MetaCubeX/meta-rules-dat (GPL-3.0).
+https://github.com/MetaCubeX/meta-rules-dat/releases/tag/latest

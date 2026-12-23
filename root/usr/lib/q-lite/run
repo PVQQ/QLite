@@ -1,0 +1,229 @@
+#!/bin/sh
+set -eu
+umask 077
+dir=/usr/lib/q-lite
+d=/var/run/q-lite
+mkdir -p "$d"
+cd "$d"
+status() {
+    echo "$1" >status.new
+    mv -f status.new status
+    result=ok
+    case "$1" in config|firewall|tproxy|bridge|timeout|core) result=failed;; esac
+    { tail -n 19 service-events 2>/dev/null || :; echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $1 $result"; } >service-events.new
+    mv -f service-events.new service-events
+}
+fail() { status "$1"; exit 1; }
+pid=''
+watcher=''
+tester=''
+full=''
+[ ! -f "$dir/full" ] || full=1
+# One connection moves at most one window per round trip. The kernel's usual limit
+# of 4 to 6 MiB is about 120 Mbit/s at 150 ms. Raise it while the service runs. The
+# kernel still bounds the memory of all connections together (tcp_mem).
+window=16777216
+unwiden() {
+    for f in tcp_rmem tcp_wmem; do
+        [ -s "$f" ] || continue
+        # The shell's read takes single bytes, and these files only answer the first.
+        set -- $(cat "/proc/sys/net/ipv4/$f")
+        # Leave a value alone that somebody else has set since.
+        if [ "${3-}" = "$window" ]; then cat "$f" >"/proc/sys/net/ipv4/$f" || :; fi
+        rm -f "$f"
+    done 2>/dev/null
+}
+widen() {
+    [ "$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)" -ge 400000 ] || return 0
+    for f in tcp_rmem tcp_wmem; do
+        set -- $(cat "/proc/sys/net/ipv4/$f")
+        [ "$#" -eq 3 ] && [ "$3" -lt "$window" ] || continue
+        echo "$*" >"$f"
+        echo "$1 $2 $window" >"/proc/sys/net/ipv4/$f" || rm -f "$f"
+    done 2>/dev/null
+}
+finish() {
+    trap - EXIT TERM INT
+    trap '' USR1
+    for job in $watcher $tester; do kill "$job" 2>/dev/null || :; done
+    unwiden
+    "$dir/firewall" down || :
+    if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fi
+    rm -f config.json pid lan cn.nft cn.keep dns standby again api api.lock relay relay.lock servers.json outbounds.json
+}
+# A service that was killed may have left these. Every start uses the chosen node.
+rm -f standby again outbounds.json lan servers.json
+echo $$ >pid
+trap finish EXIT
+trap 'status off; exit 0' TERM INT
+status waiting
+"$dir/firewall" down || fail firewall
+while :; do
+    state=$(ubus call network.interface.lan status 2>/dev/null || :)
+    dev=$(jsonfilter -s "$state" -e '@.l3_device' 2>/dev/null || :)
+    addr=$(jsonfilter -s "$state" -e '@["ipv4-address"][0].address' 2>/dev/null || :)
+    if [ -n "$dev" ] && [ -n "$addr" ]; then
+        [ "$1" != boot ] && break
+        if [ "$(date +%s)" -gt 1735689600 ] && ip -4 route get 1.1.1.1 >/dev/null 2>&1 &&
+           [ -s /tmp/resolv.conf.d/resolv.conf.auto ]; then break; fi
+    fi
+    sleep 3
+done
+render() {
+    opts=$("$dir/control" render "$addr") || fail config
+    set -- $opts
+    [ "$#" -eq 6 ] || fail config
+    export XRAY_LOCATION_ASSET=$1
+    udp=$2; quic=$3; delay=$4; dns=$5; failover=$6
+}
+render
+if [ "$1" = boot ]; then
+    while [ "$delay" -gt 0 ]; do sleep 1; delay=$((delay-1)); done
+fi
+status starting
+# Mainland ranges, in case the rules have to be set again.
+rm -f cn.keep
+if [ -n "$full" ]; then
+    cp cn.nft cn.keep 2>/dev/null || :
+    # Values from a service that was killed come back first.
+    unwiden
+    widen
+fi
+"$dir/firewall" guard "$dev" "$addr" "$udp" "$quic" || fail firewall
+stop_core() {
+    kill "$pid" 2>/dev/null || :
+    # A signal for this shell ends wait early.
+    while kill -0 "$pid" 2>/dev/null; do wait "$pid" 2>/dev/null || :; done
+}
+launch() {
+    # The core cannot listen on a socket file that an earlier one left behind.
+    rm -f api relay
+    "$dir/xray" run -config "$d/config.json" >/dev/null 2>&1 &
+    pid=$!
+    # Check the sockets owned by this child, not just an occupied TCP port.
+    n=0
+    while :; do
+        kill -0 "$pid" 2>/dev/null || fail core
+        if [ "$(ls -l /proc/"$pid"/fd/ 2>/dev/null | awk -F'[][]' '/socket:\[/{print $2}' | awk -v udp="$udp" '
+            FILENAME=="-" {own[$1]=1;next}
+            $10 in own && $4=="0A" && $2 ~ /:4C4[BCD]$/ {tcp++}
+            $10 in own && $2 ~ /:4C4C$/ && FILENAME ~ /udp$/ {dns=1}
+            $10 in own && $2 ~ /:4C4E$/ && FILENAME ~ /udp$/ {up=1}
+            END {print (tcp>=3 && dns && (udp!="true" || up))?1:0}
+        ' - /proc/net/tcp /proc/net/udp)" = 1 ]; then break; fi
+        n=$((n+1)); [ "$n" -lt 180 ] || fail timeout
+        sleep 1
+    done
+}
+bring_up() {
+    launch
+    # A node that drops UDP DNS would delay every lookup, cached or not. Find out
+    # before taking over any traffic, and start once more with TCP alone.
+    if [ "$dns" = udp ] && ! "$dir/control" probe; then
+        stop_core
+        "$dir/control" render "$addr" tcp >/dev/null || fail config
+        rm -f cn.nft
+        dns=tcp-after-probe
+        launch
+    fi
+    echo "$dns" >dns
+}
+bring_up
+takeover() {
+    "$dir/firewall" up "$dev" "$addr" "$udp" "$quic" || {
+        case "$?" in 43) why=tproxy;; 44) why=bridge;; esac
+        return 1
+    }
+}
+why=firewall
+takeover || fail "$why"
+# fw3 on old firmware clears every iptables table when it restarts, and traffic
+# would go out directly while the page still says running.
+restore() {
+    if "$dir/firewall" check; then return 0; fi
+    n=0
+    until why=firewall; "$dir/firewall" down && { cp cn.keep cn.nft 2>/dev/null || :; } &&
+          "$dir/firewall" guard "$dev" "$addr" "$udp" "$quic" && takeover; do
+        n=$((n+1)); [ "$n" -lt 4 ] || fail "$why"
+        sleep 2
+    done
+    status running
+}
+# Without the rules that use the set, Xray gets what they let pass. That is a much
+# smaller change than emptying the set. The kernel decides again after a restart.
+drop_cn() {
+    list=$(nft -a list table ip q_lite 2>/dev/null) || return 1
+    list=$(echo "$list" | awk '$1 == "chain" {chain = $2}
+        /@cn/ && $(NF-1) == "handle" {print "delete rule ip q_lite " chain " handle " $NF}')
+    if [ -n "$list" ]; then echo "$list" | nft -f - 2>/dev/null || return 1; fi
+    rm -f cn
+}
+# A changed GeoIP file can remove addresses as well as add them. Never restore
+# the previous set after a failed replacement. An empty set sends traffic to Xray.
+refresh_cn() {
+    if [ -s cn.nft ] && cmp -s cn.nft cn.keep; then
+        rm -f cn.nft
+        return
+    fi
+    rm -f cn.keep
+    if [ -f cn ]; then
+        if [ -s cn.nft ] && { echo 'flush set ip q_lite cn'; cat cn.nft; } | nft -f - 2>/dev/null; then
+            mv -f cn.nft cn.keep
+            return
+        fi
+        rm -f cn.nft
+        # Keep the old core and its matching rules until the set is clear.
+        # If the whole table disappeared, restore without the bypass.
+        until nft flush set ip q_lite cn 2>/dev/null || drop_cn; do
+            if ! "$dir/firewall" check; then restore; status starting; return; fi
+            kill -0 "$pid" 2>/dev/null || fail core
+            sleep 2
+        done
+    elif [ -s cn.nft ]; then
+        # No bypass hooks yet. A later firewall restore can install them.
+        mv -f cn.nft cn.keep
+    fi
+}
+# Another node was chosen. The rules stay, so nothing goes out directly meanwhile.
+relaunch() {
+    rm -f again
+    status starting
+    render
+    refresh_cn
+    stop_core
+    bring_up
+    status running
+}
+# On iptables even Lite must restore chains after a firewall restart.
+if [ -n "$full" ] || [ -s table ]; then
+    # The signal only ends wait below. BusyBox would run a longer handler inside itself.
+    trap : USR1
+    # Do not outlive a service that was killed and could not clean up.
+    alive() { kill -0 "$$" 2>/dev/null && [ "$(cat pid 2>/dev/null)" = "$$" ]; }
+    ( trap - EXIT TERM INT USR1
+      n=0
+      while sleep 5 && alive; do
+          if [ -f again ] || ! "$dir/firewall" check; then kill -USR1 "$$" || exit; fi
+          # Subscriptions and rules that are due. Go does not know the zone in /etc/TZ.
+          # Not as a child of this loop: its end would cut the sleep of BusyBox short.
+          n=$((n+1))
+          if [ -n "$full" ] && [ "$n" -ge 60 ]; then n=0; ( "$dir/control" auto "$(date +%z)" & ); fi
+      done ) &
+    watcher=$!
+    if [ -n "$full" ] && [ "$failover" = true ]; then
+        ( trap - EXIT TERM INT USR1
+          while sleep 30 && alive; do "$dir/control" watch || :; done ) &
+        tester=$!
+    fi
+fi
+# From here on the page may send the signal, also while the core starts again.
+echo "$addr" >lan
+status running
+while :; do
+    wait "$pid" || :
+    kill -0 "$pid" 2>/dev/null || break
+    while [ -f again ]; do relaunch; done
+    restore
+done
+pid=''
+fail core

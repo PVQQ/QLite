@@ -1,0 +1,257 @@
+#!/bin/sh
+# Own only our table or chains, and one reserved policy route.
+# With nft, everything but TPROXY lives in one table. Old firmware (OpenWrt
+# 21.02) has only iptables, where the same rules take a few chains.
+set -eu
+d=/var/run/q-lite
+mark=0x40000000/0x40000000
+skip=0x20000000
+unskip=0xdfffffff
+table=19534
+chain=Q_LITE_UDP
+reserved="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4"
+ipt() { iptables -w 3 -t mangle "$@"; }
+nat() { iptables -w 3 -t nat "$@"; }
+flt() { iptables -w 3 -t filter "$@"; }
+# Remove a chain and the rule that leads to it. Fails while another program holds
+# the iptables lock, which gives exit code 4. A missing chain gives 1 or 2, a
+# missing table 3.
+remove() {
+    t=$1; c=$2; shift 2
+    "$t" -S "$c" >/dev/null 2>&1 || case "$?" in 1|2|3|127) return 0;; *) return 1;; esac
+    "$t" -D "$@" -j "$c" 2>/dev/null || :
+    "$t" -F "$c" 2>/dev/null && "$t" -X "$c" 2>/dev/null
+}
+# The files name what is still in place, so keep them until it is gone.
+down() {
+    kept=''
+    if [ -s "$d/udp" ]; then
+        dev=$(cat "$d/udp")
+        ip -4 rule del pref 109 fwmark "$mark" lookup "$table" 2>/dev/null || :
+        ip -4 route del local 0.0.0.0/0 dev lo table "$table" 2>/dev/null || :
+        if [ -f "$d/udp-nft" ] || remove ipt "$chain" PREROUTING -i "$dev" -p udp; then rm -f "$d/udp" "$d/udp-nft"
+        else kept=1; fi
+    fi
+    if [ -s "$d/table" ]; then
+        dev=$(cat "$d/table")
+        if remove nat Q_LITE_NAT PREROUTING -i "$dev" && remove flt Q_LITE_IN INPUT &&
+           remove flt Q_LITE_QUIC FORWARD -i "$dev" -p udp --dport 443; then rm -f "$d/table" "$d/cn"
+        else kept=1; fi
+    elif [ -f "$d/table" ]; then
+        if nft delete table ip q_lite 2>/dev/null || ! nft list table ip q_lite >/dev/null 2>&1; then rm -f "$d/table" "$d/cn"
+        else kept=1; fi
+    fi
+    [ -z "$kept" ]
+}
+
+# When the bridge also passes packets to iptables, the socket that TPROXY picks is
+# lost on the way up, and UDP would vanish.
+bridged() {
+    for b in "$1" "${1%.*}"; do
+        [ -d "/sys/class/net/$b/bridge" ] || continue
+        for f in /proc/sys/net/bridge/bridge-nf-call-iptables "/sys/class/net/$b/bridge/nf_call_iptables"; do
+            if [ "$(cat "$f" 2>/dev/null || :)" = 1 ]; then return 0; fi
+        done
+    done
+    return 1
+}
+# True when iptables says a rule is missing (1) or its chain is (2), not when busy.
+gone() { "$@" 2>/dev/null && return 1; [ "$?" -le 2 ]; }
+check() {
+    if [ -s "$d/table" ]; then
+        dev=$(cat "$d/table")
+        if gone nat -C PREROUTING -i "$dev" -j Q_LITE_NAT || gone flt -C INPUT -j Q_LITE_IN; then return 1; fi
+    elif [ -f "$d/table" ] && list=$(nft -t list tables 2>/dev/null); then
+        case "$list" in *'table ip q_lite'*) ;; *) return 1;; esac
+    fi
+    if [ -s "$d/udp" ]; then
+        dev=$(cat "$d/udp")
+        if bridged "$dev"; then return 1; fi
+        if [ ! -f "$d/udp-nft" ] && gone ipt -C PREROUTING -i "$dev" -p udp -j "$chain"; then return 1; fi
+    fi
+}
+# Some firmware has the nft command without the kernel modules. -c only validates.
+nft_works() {
+    command -v nft >/dev/null && nft -c -f - 2>/dev/null <<NFT
+table ip q_lite_try {
+ set s { type ipv4_addr; flags interval; }
+ chain a { type nat hook prerouting priority -105; fib daddr type local return; tcp dport 53 redirect to :19532; }
+ chain b { type filter hook input priority -10; ct status dnat accept; }
+}
+NFT
+}
+
+case "$1" in
+ down) if down; then exit 0; fi; exit 1;;
+ check) if check; then exit 0; fi; exit 1;;
+ guard|up) dev=$2; addr=$3; udp=$4; quic=$5;;
+ *) exit 1;;
+esac
+case "$dev" in ''|*[!a-zA-Z0-9._-]*) exit 1;; esac
+case "$addr" in ''|*[!0-9.]*) exit 1;; esac
+if [ "$1" = guard ] && ! nft_works && command -v iptables >/dev/null; then
+    if flt -S Q_LITE_IN >/dev/null 2>&1 || flt -S Q_LITE_QUIC >/dev/null 2>&1 || nat -S Q_LITE_NAT >/dev/null 2>&1; then exit 1; fi
+    # The file is empty for nft and names the LAN device for iptables.
+    echo "$dev" >"$d/table"
+    flt -N Q_LITE_IN
+    for proto in udp tcp; do flt -A Q_LITE_IN -i lo -d "$addr" -p "$proto" --dport 19532 -j RETURN; done
+    for to in 'tcp 19531' 'tcp 19532' 'udp 19532'; do
+        flt -A Q_LITE_IN -i "$dev" -d "$addr" -p "${to% *}" --dport "${to#* }" -m conntrack --ctstate DNAT -j RETURN
+    done
+    for to in 'tcp 19531' 'tcp 19532' 'udp 19532' 'udp 19534'; do
+        flt -A Q_LITE_IN -d "$addr" -p "${to% *}" --dport "${to#* }" -j DROP
+    done
+    flt -I INPUT 1 -j Q_LITE_IN
+    # iptables cannot look up the exit of a packet, so Xray keeps mainland traffic.
+    rm -f "$d/cn.nft"
+    exit 0
+fi
+if [ "$1" = guard ]; then
+    if nft list table ip q_lite >/dev/null 2>&1; then exit 1; fi
+    # Only redirected LAN packets may reach the internal listeners.
+    nft -f - <<NFT
+table ip q_lite {
+ chain input {
+    type filter hook input priority -10; policy accept;
+    iifname "lo" ip daddr $addr udp dport 19532 accept
+    iifname "lo" ip daddr $addr tcp dport 19532 accept
+    ip daddr $addr tcp dport { 19531,19532 } ct status dnat iifname "$dev" accept
+    ip daddr $addr udp dport 19532 ct status dnat iifname "$dev" accept
+    ip daddr $addr tcp dport { 19531,19532 } drop
+    ip daddr $addr udp dport { 19532,19534 } drop
+ }
+}
+NFT
+    touch "$d/table"
+    # Mainland ranges for split mode. Xray sends the same ranges direct, so
+    # carry on without the set if it cannot be loaded.
+    if [ -s "$d/cn.nft" ] && nft -f "$d/cn.nft" 2>/dev/null; then : >"$d/cn"; fi
+    rm -f "$d/cn.nft"
+    exit 0
+fi
+[ -f "$d/table" ]
+# Exit code 44 names bridge filtering for the service. Codes below 5 come from
+# iptables. Acceleration may rely on the setting, so leave the change to the user.
+if [ "$udp" = true ] && bridged "$dev"; then exit 44; fi
+# Look up the route for each address, not once at startup. Without a known exit
+# other than the LAN, replies could skip this router, so Xray keeps the traffic.
+# The lookup follows marks set so far. For UDP that is before the mangle table,
+# for TCP after it. It cannot see ip rules that select on the incoming interface.
+direct="ip daddr @cn fib daddr . mark oif exists fib daddr . mark oifname != \"$dev\""
+block_quic() {
+    nft -f - <<NFT
+add chain ip q_lite quic { type filter hook $1; policy accept; }
+add rule ip q_lite quic fib daddr type local return
+add rule ip q_lite quic ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } return${3:+
+add rule ip q_lite quic $3 return}
+add rule ip q_lite quic iifname "$dev" udp dport 443 $2
+NFT
+}
+# Mainland QUIC that the kernel forwards itself needs no proxy. Let it pass if asked.
+block() {
+    if [ "$quic" = direct ] && [ -f "$d/cn" ] && block_quic "$@" 2>/dev/null; then echo quic >>"$d/cn"
+    else block_quic "$1" "$2"; fi
+}
+refuse='reject with icmp type port-unreachable'
+forward=''
+if [ "$quic" != true ]; then
+    # An ICMP error lets clients fall back to TCP at once, though Linux limits how
+    # many it sends. Before 5.9 it cannot be sent from prerouting, so there QUIC
+    # passes the proxy by and is refused where it would be forwarded.
+    if [ -s "$d/table" ]; then
+        flt -N Q_LITE_QUIC
+        for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do flt -A Q_LITE_QUIC -d "$net" -j RETURN; done
+        flt -A Q_LITE_QUIC -p udp -j REJECT --reject-with icmp-port-unreachable 2>/dev/null || flt -A Q_LITE_QUIC -j DROP
+        flt -I FORWARD 1 -i "$dev" -p udp --dport 443 -j Q_LITE_QUIC
+        forward=443
+    elif block 'prerouting priority -155' "$refuse" "$direct" 2>/dev/null; then :
+    elif block 'forward priority -155' "$refuse" "ip daddr @cn oifname != \"$dev\"" 2>/dev/null; then forward=443
+    else block 'prerouting priority -155' drop "$direct"; fi
+fi
+# Firmware ships TPROXY for iptables, for nft, or for neither.
+tproxy=iptables
+if [ "$udp" = true ]; then
+    try() {
+        ipt -F Q_LITE_TRY; ipt -X Q_LITE_TRY
+        ipt -N Q_LITE_TRY && ipt -A Q_LITE_TRY -p udp -j TPROXY --on-port 19534 --tproxy-mark "$mark"
+    }
+    if ! try 2>/dev/null && ! { sleep 1; try 2>/dev/null; }; then tproxy=nft; fi
+    ipt -F Q_LITE_TRY 2>/dev/null || :
+    ipt -X Q_LITE_TRY 2>/dev/null || :
+fi
+nft_udp() {
+    nft -f - <<NFT
+add chain ip q_lite clients { type filter hook prerouting priority -150; policy accept; }
+add rule ip q_lite clients iifname != "$dev" return
+add rule ip q_lite clients meta l4proto != udp return
+add rule ip q_lite clients udp dport { 53, 67, 68${forward:+, $forward} } return
+add rule ip q_lite clients ip daddr { $addr, $(echo "$reserved" | sed 's/ /, /g') } return
+$1
+add rule ip q_lite clients meta l4proto udp tproxy to $addr:19534 meta mark set meta mark | ${mark%/*} accept
+add rule ip q_lite clients drop
+NFT
+}
+if [ "$udp" = true ] && [ "$tproxy" = nft ]; then
+    # Exit code 43 tells the service that the firmware lacks TPROXY.
+    [ ! -s "$d/table" ] || exit 43
+    if ip -4 rule show | grep -q '^109:' || [ -n "$(ip -4 route show table "$table" 2>/dev/null)" ]; then exit 1; fi
+    touch "$d/udp-nft"
+    echo "$dev" >"$d/udp"
+    ip -4 route add local 0.0.0.0/0 dev lo table "$table"
+    ip -4 rule add pref 109 fwmark "$mark" lookup "$table"
+    if [ -f "$d/cn" ] && nft_udp "add rule ip q_lite clients $direct return" 2>/dev/null; then echo udp >>"$d/cn"
+    else nft_udp '' 2>/dev/null || exit 43; fi
+elif [ "$udp" = true ]; then
+    if ipt -S "$chain" >/dev/null 2>&1 || ip -4 rule show | grep -q '^109:' || [ -n "$(ip -4 route show table "$table" 2>/dev/null)" ]; then exit 1; fi
+    echo "$dev" >"$d/udp"
+    ip -4 route add local 0.0.0.0/0 dev lo table "$table"
+    ip -4 rule add pref 109 fwmark "$mark" lookup "$table"
+    ipt -N "$chain"
+    # Optional: nft marks mainland UDP just before this chain runs, and clears the
+    # mark right after so that routing sees the original. A bit that is already set
+    # is not ours and must not let a packet past the proxy. The mark comes first
+    # because alone it changes nothing. Undo it if the RETURN is refused.
+    if [ -f "$d/cn" ] && nft -f - 2>/dev/null <<NFT
+add chain ip q_lite cn_udp { type filter hook prerouting priority -151; policy accept; }
+add rule ip q_lite cn_udp iifname "$dev" meta l4proto udp meta mark set meta mark & $unskip
+add rule ip q_lite cn_udp iifname "$dev" meta l4proto udp $direct meta mark set meta mark | $skip
+add chain ip q_lite cn_unmark { type filter hook prerouting priority -149; policy accept; }
+add rule ip q_lite cn_unmark iifname "$dev" meta l4proto udp meta mark & $skip == $skip meta mark set meta mark & $unskip
+NFT
+    then
+        if ipt -A "$chain" -m mark --mark "$skip/$skip" -j RETURN 2>/dev/null; then echo udp >>"$d/cn"
+        else nft 'flush chain ip q_lite cn_udp; delete chain ip q_lite cn_udp; flush chain ip q_lite cn_unmark; delete chain ip q_lite cn_unmark' 2>/dev/null || :; fi
+    fi
+    for port in 53 67 68 $forward; do ipt -A "$chain" -p udp --dport "$port" -j RETURN; done
+    for net in $reserved; do ipt -A "$chain" -d "$net" -j RETURN; done
+    ipt -A "$chain" -d "$addr" -j RETURN
+    ipt -A "$chain" -p udp -j TPROXY --on-ip "$addr" --on-port 19534 --tproxy-mark "$mark"
+    ipt -A PREROUTING -i "$dev" -p udp -j "$chain"
+fi
+
+if [ -s "$d/table" ]; then
+    nat -N Q_LITE_NAT
+    for proto in udp tcp; do nat -A Q_LITE_NAT -p "$proto" --dport 53 -j REDIRECT --to-ports 19532; done
+    # Without the addrtype match, list the addresses that the router has now.
+    nat -A Q_LITE_NAT -m addrtype --dst-type LOCAL -j RETURN 2>/dev/null ||
+        for own in $(ip -4 -o addr show | awk '{split($4, a, "/"); print a[1]}'); do nat -A Q_LITE_NAT -d "$own" -j RETURN; done
+    for net in $reserved; do nat -A Q_LITE_NAT -d "$net" -j RETURN; done
+    nat -A Q_LITE_NAT -p tcp -j REDIRECT --to-ports 19531
+    nat -I PREROUTING 1 -i "$dev" -j Q_LITE_NAT
+    exit 0
+fi
+redirect() {
+    nft -f - <<NFT
+add chain ip q_lite prerouting { type nat hook prerouting priority -105; policy accept; }
+add rule ip q_lite prerouting iifname != "$dev" return
+add rule ip q_lite prerouting udp dport 53 redirect to :19532
+add rule ip q_lite prerouting tcp dport 53 redirect to :19532
+add rule ip q_lite prerouting fib daddr type local return
+add rule ip q_lite prerouting ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return
+$1
+add rule ip q_lite prerouting meta l4proto tcp redirect to :19531
+NFT
+}
+# Optional: the kernel forwards mainland TCP itself, after DNS is redirected.
+if [ -f "$d/cn" ] && redirect "add rule ip q_lite prerouting $direct return" 2>/dev/null; then echo tcp >>"$d/cn"
+else redirect ''; fi

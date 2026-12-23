@@ -1,0 +1,5 @@
+#!/bin/sh
+case "$1" in
+ list) echo '{"state":{},"action":{"payload":"string"}}';;
+ call) case "$2" in state|action) exec /usr/lib/q-lite/control "$2";; esac;;
+esac

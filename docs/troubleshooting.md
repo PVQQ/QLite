@@ -1,0 +1,45 @@
+# 故障排查
+
+[返回首页](../README.md)
+
+## 安装失败
+
+遇到 `Q ERROR model` 时，请检查 `/tmp/sysinfo/model` 和 `/tmp/sysinfo/board_name` 中的设备标识。遇到 `Q ERROR arch` 时，查看 `/etc/openwrt_release` 中的 `DISTRIB_ARCH`。ARM32 仅支持 Cortex-A7 固件。`mipsel_24kc` 和 Opal 的 `mips_siflower` 使用 MIPSEL 包。只有 16 或 32 MiB 闪存的机型需要先扩展可写空间。
+
+`Q ERROR nft` 或 `Q ERROR iptables` 表示防火墙检查未通过。安装检查不修改防火墙规则。UDP 接管还需要固件支持 TPROXY。
+
+出现 `Q ERROR sha256` 时，重新下载同一版本的两个文件，保留校验。`Q ERROR flash`、`Q ERROR ram` 和 `Q ERROR tmp` 分别表示闪存、内存和临时空间不足。脚本会列出可用量（`available`）和最低要求（`required`），单位为 KiB。
+
+### 注册菜单和服务失败
+
+当前脚本只在需要时启动或重载 rpcd。出现 `rpcd-reload` 表示启动或重载失败，`rpcd-register` 表示等待 30 次仍未找到接口，`rpcd-state` 表示接口已注册但没能返回版本。看到 `Q ROLLBACK` 后刷新管理页，检查原来的代理是否需要重新启用。若提示 `Q ERROR restore`，保留提示中的备份目录，暂时不要重装。
+
+在路由器上用下面的命令查看版本。只分享版本号或报错，完整状态中有节点信息。
+
+```sh
+ubus -t 15 call q-lite state | jsonfilter -e '@.version'
+```
+
+## 网页打不开时
+
+1. **常规 → 检测 Google** 通过当前节点访问 Google。HTTP 204 表示请求成功，总耗时包括建立连接、HTTPS 握手和等待响应。这里的 TLS 版本属于这次网站连接。**诊断 → 检测 DNS** 通过 Q Lite 查询 `www.google.com`，显示一个 IPv4 地址、记录数和耗时，查询可能命中缓存。两项都成功也无法排除局域网丢包。
+2. 在 **诊断** 下载一份日志，重现故障后再下载一份。两次之间不要切换节点或重启服务，以免端口计数清零。报告里有最近的操作和服务事件，不含订阅、地址、UUID 和浏览记录。只在路由器内存中保存最近的事件。
+3. 对比两次的 `udp_proxy` 和 `udp_dns` 中的 `drops`。前者对应透明代理，后者对应 DNS。`RcvbufErrors` 是整台路由器的 UDP 接收缓冲区溢出次数，其他进程也会计入。计数不等于网页失败率。
+
+也可以把 [compare.html](../tools/compare.html) 下载到电脑，用浏览器打开，选中同一台路由器测速前后的两份日志。页面会按时间排序，显示各项计数增加了多少。文件只在本地读取。服务重启、计数回落或设置不同时，请重新采集。
+
+**指纹。** `android`、`360` 不支持 TLS 1.3，`random`、`randomized` 可能抽到无法连接的指纹，这四种会改用 `chrome` 连接。`ios`、`edge`、`qq` 保持不变，但新版 REALITY 服务端会拒绝，连不上时请改用 `chrome`。
+
+## UDP 接管失败
+
+- 接管 UDP 需要固件带 TPROXY 模块。缺少时会显示提示，请安装 `iptables-mod-tproxy` 或 `kmod-nft-tproxy`，或关闭 UDP 接管。
+- 如果固件让网桥流量也经过 iptables，TPROXY 收不到 UDP。这时 Q Lite 不会启动，并提示运行 `sysctl -w net.bridge.bridge-nf-call-iptables=0`。这项设置重启后会还原，要长期生效请写入 `/etc/sysctl.conf`。如果仍然提示，再运行 `echo 0 > /sys/class/net/br-lan/bridge/nf_call_iptables`。有些固件的硬件加速会用到它，改完请确认网速正常，或者改为关闭 UDP 接管。
+
+## 检查丢包
+
+需要从客户端对照时，可以在接入这台路由器的电脑上使用 [qlite_probe.py](../scripts/qlite_probe.py)。脚本通过 SSH 只读采集整机计数。普通测试会查询公共域名、访问 Google 和 Cloudflare，并在启用 UDP 代理时向 Cloudflare 发起 STUN 请求。第二次用 `--load`，看到提示后在浏览器中测速。报告在 Mac 的「下载」文件夹，其他系统保存在当前目录，完成时会显示完整路径。
+
+```sh
+python3 qlite_probe.py
+python3 qlite_probe.py --load
+```

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Q Lite</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f2f3f8;color:#242b50;font:16px/1.6 system-ui,sans-serif}
+main{width:min(820px,94%);margin:5vh auto}
+header,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{font-weight:750;letter-spacing:.02em;color:#374bb1}
+h1{font-size:clamp(26px,4vw,36px);margin:20px 0 6px;letter-spacing:-.025em}
+p{margin:6px 0 16px;color:#535d7b}
+small{display:block;font-size:14px;color:#596380}
+section{padding:clamp(16px,4vw,32px);background:white;margin:20px 0;border-radius:14px;box-shadow:0 5px 24px #24304f0c}
+#drop{border:2px dashed #c3cbed;text-align:center}
+#drop.over{background:#e7ebff;border-color:#435dc7}
+button,select{font:inherit;cursor:pointer;border:1px solid #c2c9df;background:white;border-radius:8px;color:inherit;padding:6px 12px}
+#pick{border:0;border-radius:26px;background:#4057c9;color:white;font-weight:600;padding:11px 28px;margin:8px 0 12px}
+#pick:hover{background:#3247aa}
+#error{color:#a63719;font-weight:550}
+h2{font-size:20px;margin:0}
+#span{display:block;margin:10px 0 0;font-variant-numeric:tabular-nums;font-size:14px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:15px}
+th,td{text-align:right;padding:12px 4px;border-bottom:1px solid #e5e9f3;overflow-wrap:anywhere}
+th:first-child,td:first-child{text-align:left;width:38%}
+th{font-weight:500;color:#586382}
+td:last-child{font-weight:700;color:#3247aa}
+td.alert{color:#af460c}
+#result p{margin:18px 0 0}
+#reset{flex-shrink:0;font-size:14px}
+@media(max-width:540px){main{margin:20px auto}table{font-size:13px;table-layout:fixed}th:first-child,td:first-child{width:32%}th,td{padding:12px 3px}}
+</style>
+<main>
+<header>Q Lite<select id="language" aria-label="Language"><option>English</option><option>简体中文</option><option>繁體中文</option></select></header>
+<h1 data-k="title"></h1>
+<p data-k="steps"></p>
+<section id="drop">
+<input id="files" type="file" multiple accept=".txt,text/plain" hidden>
+<button id="pick" data-k="choose"></button>
+<small data-k="drop"></small>
+<div id="error" role="alert"></div>
+</section>
+<section id="result" hidden aria-live="polite">
+<div class="bar"><h2 data-k="change"></h2><button id="reset" data-k="reset"></button></div>
+<small id="span"></small>
+<table>
+<thead><tr><th data-k="name"></th><th data-k="before"></th><th data-k="after"></th><th data-k="diff"></th></tr></thead>
+<tbody id="counts"></tbody>
+</table>
+<p data-k="meaning"></p>
+</section>
+<small data-k="privacy"></small>
+</main>
+<script>
+'use strict';
+const labels={
+ title:['Compare diagnostics','诊断日志对比','診斷日誌比對'],
+ steps:['Download a report from Diagnostics before and after the test. Use the same router, node and settings. Keep Q Lite running throughout.','在「诊断」页下载一份日志，测速结束后再下载一份。中途不要切换路由器、节点、设置或重启服务。','在「診斷」頁下載一份日誌，測速結束後再下載一份。中途請勿切換路由器、節點、設定或重新啟動服務。'],
+ choose:['Choose two reports','选择两份日志','選擇兩份日誌'],
+ drop:['Or drop both Q Lite .txt files here in any order.','也可以同时拖入两个 Q Lite 的 .txt 文件，顺序不限。','也可以同時拖入兩個 Q Lite 的 .txt 檔案，順序不限。'],
+ privacy:['Files stay in this tab. No uploads or saved copies. Reports have no device ID. Confirm both came from the same router.','日志只在本页读取，不上传、不留副本。日志中没有设备编号，请确认来自同一台路由器。','日誌只在本頁讀取，不上傳、不留副本。日誌沒有裝置編號，請確認來自同一台路由器。'],
+ change:['Changes during the test','测试期间的变化','測試期間的變化'],
+ reset:['Clear','清除','清除'],
+ name:['Counter','计数项','計數項'],
+ before:['Before','测试前','測試前'],
+ after:['After','测试后','測試後'],
+ diff:['Added','新增','新增'],
+ proxy:['Proxy UDP drops','代理 UDP 丢包','代理 UDP 丟包'],
+ dns:['DNS UDP drops','DNS 丢包','DNS 丟包'],
+ buffer:['Router UDP receive buffer errors','整机 UDP 接收缓冲溢出','整機 UDP 接收緩衝區溢位'],
+ udp:['Router UDP receive errors','整机 UDP 接收错误','整機 UDP 接收錯誤'],
+ tcp:['Router TCP retransmissions','整机 TCP 重传','整機 TCP 重傳'],
+ meaning:['A dash means no reading. Router totals include other programs and may count the same packet as a socket drop. Do not add rows or interpret them as loss percentages.','横线表示没有读数。整机计数包含其他程序，也可能和端口丢包重复。各行不能相加，新增次数不能直接换算成丢包率。','橫線表示沒有讀數。整機計數包含其他程式，也可能和連接埠丟包重複。各列不能相加，新增次數不能直接換算成丟包率。'],
+ pair:['Select exactly two reports.','请同时选择两份日志。','請同時選擇兩份日誌。'],
+ bad:['Choose two unedited reports from Q Lite Diagnostics.','请使用 Q Lite「诊断」页下载的两份完整日志。','請使用 Q Lite「診斷」頁下載的兩份完整日誌。'],
+ time:['The timestamps are identical. Download a new report after the test.','两份日志时间相同，请在测速结束后重新下载。','兩份日誌時間相同，請在測速結束後重新下載。'],
+ changed:['The service was stopped or restarted, settings differ, or counters went backwards. Repeat the test without restarting.','服务未运行、曾重启、设置不同或计数回落。请保持服务运行，重新采集两份日志。','服務未執行、曾重新啟動、設定不同或計數回落。請保持服務執行，重新收集兩份日誌。']
+};
+const $=id=>document.getElementById(id);
+const language=$('language');
+language.selectedIndex=/^zh-(hant|tw|hk|mo)/i.test(navigator.language)?2:/^zh/i.test(navigator.language)?1:0;
+const t=k=>labels[k][language.selectedIndex];
+const patterns={
+ proxy:['udp_proxy ',/^queued_bytes=(\d+) drops=(\d+)$/],
+ dns:['udp_dns ',/^queued_bytes=(\d+) drops=(\d+)$/],
+ buffer:['Udp: RcvbufErrors',/^=(\d+)$/],
+ udp:['Udp: InErrors',/^=(\d+)$/],
+ tcp:['Tcp: RetransSegs',/^=(\d+)$/]
+};
+function counter(value){
+ if(value.length>20||BigInt(value)>18446744073709551615n)throw 'bad';
+ return BigInt(value);
+}
+function parse(data){
+ const lines=data.trim().split(/\r?\n/);
+ const [version,at,state,markers]=lines;
+ const stamp=Date.parse(at);
+ const marker=/^firewall_marker=(true|false) udp_marker=(true|false)(?: cn_bypass=(?:none|udp|tcp|udp\+tcp))?$/.exec(markers);
+ const dns=lines.filter(line=>line.startsWith('proxy_dns='));
+ if(!/^Q Lite [\w.-]+ \/ Xray-core [\w.-]+$/.test(version)||!Number.isFinite(stamp)||
+    new Date(stamp).toISOString().replace('.000Z','Z')!==at||
+    !/^state=\w+ mode=(global|split|custom) udp=(true|false) quic=(true|false) boot=(true|false)$/.test(state)||
+    !marker||dns.length>1||(dns.length===1&&!/^proxy_dns=(?:off|udp|tcp|tcp-after-probe)$/.test(dns[0]))||
+    !lines.includes('Since boot (router totals)')||!lines.includes('Recent events (UTC)'))throw 'bad';
+ const udp=marker[2]==='true';
+ if(!state.startsWith('state=running ')||marker[1]!=='true'||state.includes(' udp=true ')!==udp)throw 'changed';
+ const values={};
+ for(const [name,[prefix,re]] of Object.entries(patterns)){
+  for(const line of lines){
+   if(!line.startsWith(prefix))continue;
+   const field=line.slice(prefix.length);
+   if(name==='proxy'&&/^probe_capacity_bytes=\d+$/.test(field)){
+    counter(field.split('=')[1]);continue;
+   }
+   const match=re.exec(field);
+   if(!match||values[name]!=null)throw 'bad';
+   for(const digits of match.slice(1))values[name]=counter(digits);
+  }
+ }
+ // Service events have a separate ring. UI actions can expire even when
+ // the service has not restarted. A reboot can reset the router clock.
+ const events=lines.filter(line=>/^\S+ (running|starting|waiting|off|core|timeout|config|firewall) (ok|failed)$/.test(line));
+ return {stamp,at,version,state,markers,udp,proxyDNS:dns[0],values,events};
+}
+function compare(list){
+ const [a,b]=list.sort((x,y)=>x.stamp-y.stamp);
+ if(a.stamp===b.stamp)throw 'time';
+ if(a.version!==b.version||a.state!==b.state||a.markers!==b.markers||a.proxyDNS!==b.proxyDNS||
+    a.events.length!==b.events.length||b.events.some((e,i)=>e!==a.events[i]))throw 'changed';
+ const keys=Object.keys(patterns).filter(k=>k!=='proxy'||a.udp);
+ if(!keys.some(k=>a.values[k]!=null&&b.values[k]!=null))throw 'bad';
+ for(const k of keys)if(b.values[k]<a.values[k])throw 'changed';
+ return {a,b,keys};
+}
+let result=null,error='',serial=0;
+function render(){
+ document.documentElement.lang=['en','zh-Hans','zh-Hant'][language.selectedIndex];
+ document.title='Q Lite · '+t('title');
+ document.querySelectorAll('[data-k]').forEach(n=>n.textContent=t(n.dataset.k));
+ $('error').textContent=error?t(error):'';
+ $('counts').replaceChildren();
+ $('result').hidden=!result;
+ $('drop').hidden=!!result;
+ $('span').textContent='';
+ if(!result)return;
+ const {a,b,keys}=result;
+ $('span').textContent=a.at.replace('T',' ').slice(0,19)+' → '+b.at.replace('T',' ').slice(0,19)+' UTC';
+ for(const k of keys){
+  const x=a.values[k],y=b.values[k],d=x==null||y==null?null:y-x;
+  const row=$('counts').insertRow();
+  for(const v of [t(k),x,y,d]){
+   const cell=row.insertCell();
+   cell.textContent=v==null?'—':String(v);
+  }
+  if(d>0n)row.lastChild.className='alert';
+ }
+}
+async function read(files){
+ const token=++serial;
+ error='';result=null;render();
+ try{
+  if(files.length!==2)throw 'pair';
+  if(files.some(f=>f.size>65536))throw 'bad';
+  const data=await Promise.all(files.map(f=>f.text()));
+  if(token===serial)result=compare(data.map(parse));
+ }catch(e){if(token===serial)error=typeof e==='string'&&Object.hasOwn(labels,e)?e:'bad'}
+ if(token===serial)render();
+}
+$('reset').onclick=()=>{serial++;result=null;error='';render();$('pick').focus()};
+$('pick').onclick=()=>$('files').click();
+$('files').onchange=e=>{const list=Array.from(e.target.files);e.target.value='';read(list)};
+language.onchange=render;
+window.addEventListener('dragover',e=>{e.preventDefault();$('drop').classList.add('over')});
+window.addEventListener('dragleave',()=>$('drop').classList.remove('over'));
+window.addEventListener('drop',e=>{e.preventDefault();$('drop').classList.remove('over');read(Array.from(e.dataTransfer.files))});
+render();
+</script>
+</html>

@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+base=/usr/lib/q-lite
+[ -f "$base/.owned" ] && [ -f "$base/paths" ] || exit 1
+/etc/init.d/q-lite disable
+/etc/init.d/q-lite stop
+while read -r f; do
+    [ "$(readlink "$f")" != "$base/ui$f" ] || rm -f "$f"
+done <"$base/paths"
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.*
+rm -rf /etc/q-lite /var/run/q-lite
+/etc/init.d/rpcd reload
+echo "Q REMOVED"
+rm -rf /usr/lib/q-lite

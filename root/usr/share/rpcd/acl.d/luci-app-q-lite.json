@@ -1,0 +1,7 @@
+{
+ "luci-app-q-lite": {
+   "description": "Manage Q Lite",
+   "read": {"ubus":{"q-lite":["state"]}},
+   "write": {"ubus":{"q-lite":["action"]}}
+ }
+}
