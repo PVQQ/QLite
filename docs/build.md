@@ -21,7 +21,7 @@ python3 scripts/build.py
 
 先在 `scripts/build.py` 的 `VERSIONS` 里更新要发布的平台，保留根目录安装脚本当前的下载地址。使用 `python3 scripts/build.py --release` 构建候选包。脚本先从 MetaCubeX 的 latest 同步三份规则，核对 GitHub 资产摘要和上游 SHA-256，检查下载期间版本是否变化，再更新首页的核心版本、规则日期和 [规则清单](../rules/README.md)。核心版本来自构建脚本，`-udp64` 表示 Q Lite 的 UDP 入站队列补丁。普通构建沿用仓库快照。
 
-将更新后的 `README.md` 和 `rules/` 随版本改动一起提交。正式发布时工作流自动再次同步。若上游快照或文档已变化，工作流会在上传前停止。此时重新构建候选包、提交并测试，更新草稿目标提交和安装包校验值。这样所有架构、离线工具和源码使用同一份规则。
+将更新后的 `README.md` 和 `rules/` 随版本改动一起提交。正式发布时，工作流用 `python3 scripts/sync_geo.py --check` 离线校验已提交的文件、摘要和文档，再核对安装包 SHA-256。上游滚动发布不影响已测试的候选包。候选构建可通过 `GH_TOKEN` 提高 GitHub API 限额，令牌仅用于读取 MetaCubeX 的发布元数据。
 
 四个平台共用安装逻辑。共同改动请统一版本并一起发布。工作流输入为 `mips_sha256`、`mipsel_sha256`、`arm32_sha256`、`arm64_sha256`，不发布的平台留空。只有包含 MIPS 的版本会标为 Latest。
 

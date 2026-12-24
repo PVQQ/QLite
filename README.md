@@ -9,7 +9,7 @@
 ## 核心与规则
 
 <!-- core-geo -->
-**Xray-core v26.11.9-udp64** 随 Q Lite 升级。内置 [GEO 规则](rules/README.md) 来自 MetaCubeX（2026-12-24 UTC）。
+**Xray-core v26.11.9-udp64** 随 Q Lite 升级。当前源码使用 [MetaCubeX GEO 快照](rules/README.md)（2026-12-24 UTC）。
 <!-- /core-geo -->
 
 Lite 和 Full 均可[手动更新 GEO](docs/routing.md#geo-规则更新)。Full 还可每天、每 3 天或每周自动更新，默认关闭。

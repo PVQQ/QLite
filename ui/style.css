@@ -97,6 +97,7 @@ h3{font-size:13px;font-weight:600;color:var(--hint);margin:14px 15px 4px}
 .node{display:flex;align-items:center;gap:16px;padding:10px 15px;border-bottom:1px solid var(--line)}
 .node span{flex:1;overflow-wrap:anywhere}
 .node em{font-style:normal;font-size:12px;color:#1a7a5e;background:#e4f5ef;border-radius:3px;padding:1px 6px;margin-left:8px;white-space:nowrap}
+.node .nodeAction{flex:0 0 88px;text-align:center;margin:0;line-height:21px;padding:0}
 .node.on{background:#f8f9fe}
 .node [data-try]{min-width:56px;text-align:right}
 @media(max-width:620px){.tools,.node{padding-left:4px;padding-right:4px;gap:12px}h3{margin-left:4px}}

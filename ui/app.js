@@ -58,6 +58,8 @@ function mount(host, request, language, readonly) {
   el('details').disabled=blocked||empty;
   el('view').disabled=el('use').disabled=blocked||!el('managed').value;
   el('apply').disabled=blocked||empty||!dirty();
+  const newPick=!state.full&&!empty&&state.options&&el('selected').value!==state.options.selected;
+  text('pickLabel',t(newPick?'applyNode':'select'));
   el('rename').disabled=blocked||!currentGroup()||el('groupName').value.trim()===currentGroup()?.name;
   el('refresh').disabled=blocked||!sourceURL;
   el('group').disabled=blocked||adding;
@@ -187,17 +189,23 @@ function mount(host, request, language, readonly) {
      const b=document.createElement('button');
      b.textContent=label;b.onclick=action;b.disabled=busy||readonly||state.stateError;
      if(data)b.dataset.try=data;
-     row.append(b);
+     row.append(b);return b;
     };
     const chosen=n.id===state.options.selected;
+    button(verdict(n.id),()=>testOne(n.id),n.id);
     if(chosen||n.id===state.standby){
      const tag=document.createElement('em');
-     tag.textContent=t(n.id===state.standby?'inStandby':state.standby?'chosen':'current');
-     name.append(tag);row.classList.add('on');
+     tag.textContent=t(n.id===state.standby?'inStandby':state.standby?'chosen':state.status==='off'?'selectedOff':'current');
+     row.classList.add('on');
+     // Keep the badge in the same space as Use, even on long node names.
+     if(!state.standby){tag.className='nodeAction';row.append(tag)}
+     else name.append(tag);
     }
-    button(verdict(n.id),()=>testOne(n.id),n.id);
     // A standby node may have left the list. It cannot be chosen then.
-    if((!chosen||state.standby)&&!(n.snapshot&&n.id===state.standby))button(t('switch'),()=>run('use',{id:n.id}));
+    if((!chosen||state.standby)&&!(n.snapshot&&n.id===state.standby)){
+     const use=button(t('switch'),()=>run('use',{id:n.id}));
+     if(!state.standby)use.className='nodeAction';
+    }
     button(t('details'),()=>run('detail',{id:n.id}));
     box.append(row);paintResult(n.id);
    }
@@ -528,7 +536,7 @@ function mount(host, request, language, readonly) {
  for(const k of fields)el(k).oninput=()=>{message();feedback();lock(false)};
  el('group').onchange=()=>openGroup();
  el('managed').onchange=()=>lock(false);
- el('use').onclick=()=>{el('selected').value=el('managed').value;switchTo('general');feedback();text('nodeNotice',dirty()?t('pending'):'')};
+ el('use').onclick=()=>{el('selected').value=el('managed').value;switchTo('general');feedback();text('nodeNotice',el('selected').value!==state.options.selected?t('applyNode'):'')};
  el('goAdd').onclick=el('new').onclick=()=>editor({Port:443,Fingerprint:'chrome',Spider:'/'},true);
  el('goImport').onclick=()=>{switchTo('nodes');openGroup(true)};
  el('back').onclick=()=>{closeEditor();openGroup()};

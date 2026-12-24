@@ -1,5 +1,7 @@
 """Release inputs stay coherent even when the rolling tag changes."""
 import hashlib
+import os
+import urllib.request
 import json
 from pathlib import Path
 import sys
@@ -8,6 +10,20 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import sync_geo as geo
+
+# API authentication must not reach a signed download or a redirected host.
+with patch.dict(os.environ, GH_TOKEN='test-token'), patch.object(geo.urllib.request, 'urlopen') as open_url:
+    response = open_url.return_value.__enter__.return_value
+    response.url = geo.LATEST
+    response.read.return_value = b'ok'
+    geo.fetch(geo.LATEST, 16)
+    req = open_url.call_args.args[0]
+    assert req.get_header('Authorization') == 'Bearer test-token'
+    redirected = urllib.request.HTTPRedirectHandler().redirect_request(
+        req, None, 302, 'redirect', {}, 'https://example.org/asset')
+    assert not redirected.has_header('Authorization')
+    geo.fetch(geo.PROJECT + '/releases/download/latest/geosite.dat', 16)
+    assert not open_url.call_args.args[0].has_header('Authorization')
 
 data = {}
 for i, name in enumerate(geo.FILES):
@@ -30,7 +46,10 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(geo, 'fetch', fetch):
     readme = root/'README.md'
     readme.write_text('Title\n<!-- core-geo -->\nold\n<!-- /core-geo -->\nKeep this table.\n')
     geo.sync(root)
-    geo.sync(root, check=True)
+    # A later upstream rebuild (even with the same bytes) must not affect publishing.
+    with patch.object(geo, 'fetch', side_effect=AssertionError('network during offline check')):
+        geo.sync(root, check=True)
+    assert '当前源码' in readme.read_text()
     assert geo.VERSION in readme.read_text() and '2026-12-01 UTC' in readme.read_text()
     assert readme.read_text().endswith('Keep this table.\n')
     for src, (dest, _) in geo.FILES.items():
