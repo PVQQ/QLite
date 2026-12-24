@@ -469,7 +469,8 @@ with sync_playwright() as pw:
         assert not q('message').is_visible() and abs(target.bounding_box()['y']-top)<1
         shot('selected-off')
         page.evaluate("sample.nodes.find(n=>n.name==='香港 01').name='香港 01'.repeat(50)")
-        page.evaluate('refreshState()')
+        page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)
+        page.locator('[data-tab=nodes]').click()
         assert q('nodeTarget').evaluate('n=>n.scrollWidth>n.clientWidth')
         assert q('nodeNotice').bounding_box()['height']==height
         page.evaluate("sample.nodes.find(n=>n.name.startsWith('香港 01')).name='香港 01'")
