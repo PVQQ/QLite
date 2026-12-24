@@ -205,7 +205,7 @@ with sync_playwright() as pw:
         assert q('nodeNotice').get_attribute('data-phase')=='starting'
         if locale=='en':
             page.evaluate("sample.status='waiting'")
-            page.wait_for_function("document.getElementById('nodeNotice').dataset.phase==='waiting'")
+            page.locator("#nodeNotice[data-phase='waiting']").wait_for(state='visible',timeout=6000)
             page.evaluate("sample.status='running'")
         q('test').wait_for(state='visible',timeout=6000)
         assert q('feedback').is_visible() and q('feedback').get_attribute('class')==''
