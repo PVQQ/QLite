@@ -452,7 +452,14 @@ with sync_playwright() as pw:
         assert not q('message').is_visible() and abs(target.bounding_box()['y']-top)<1
         assert q('nodeNotice').get_attribute('data-phase')=='switching'
         assert q('nodeNotice').bounding_box()['height']==height
-        page.wait_for_function("calls.some(c=>c.action==='state')",timeout=6000)
+        if locale=='en':
+            page.evaluate("sample.status='waiting'")
+            page.wait_for_function("calls.some(c=>c.action==='state')",timeout=6000)
+            assert q('nodeNotice').get_attribute('data-phase')=='switching'
+            page.evaluate("sample.status='running'")
+            page.wait_for_function("calls.filter(c=>c.action==='state').length>=2",timeout=6000)
+        else:
+            page.wait_for_function("calls.some(c=>c.action==='state')",timeout=6000)
         page.wait_for_timeout(150)
         first=page.evaluate("calls[0]")
         assert first=={'action':'use','id':'three'} and row('日本 02').locator('em').count()==1 and row('香港 01').locator('em').count()==0
@@ -555,7 +562,7 @@ with sync_playwright() as pw:
                 sample.nodes=Array.from({length:12},(_,i)=>({id:'n'+i,name:'Node '+i,group:'manual',manual:true}));
                 sample.options.selected='n0';sample.status='waiting';
             }''')
-            page.evaluate(mounted,locale)
+            page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)
             page.locator('[data-tab=nodes]').click()
             assert q('nodeNotice').get_attribute('data-phase')=='waiting'
             assert page.locator('.node em[role=img]').get_attribute('aria-label')=='Saved node'

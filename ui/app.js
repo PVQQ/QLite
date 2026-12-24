@@ -571,7 +571,7 @@ function mount(host, request, language, readonly) {
  // Browsers can consider a control behind the sticky panel fully visible.
  el('nodes').addEventListener('focusin',({target})=>{
   const panel=el('nodeNotice');
-  if(!panel.hidden&&target.getBoundingClientRect().top<panel.getBoundingClientRect().bottom)
+  if(!panel.hidden&&target.matches(':focus-visible')&&target.getBoundingClientRect().top<panel.getBoundingClientRect().bottom)
    target.scrollIntoView({block:'center'});
  });
  el('find').oninput=()=>rows();
