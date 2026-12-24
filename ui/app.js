@@ -50,17 +50,18 @@ function mount(host, request, language, readonly) {
  // Keep the panel mounted while the selection and service status change.
  function nodePanel(){
   const panel=el('nodeNotice');
-  panel.hidden=tab!=='nodes'&&(tab!=='general'||state.full)||!state.options;
-  if(panel.hidden)return;
+  if(!state.options){panel.hidden=true;return}
   const saved=state.options.selected;
   const draft=!state.full&&el('selected').value;
   const pending=draft&&draft!==saved;
+  panel.hidden=tab!=='nodes'&&(tab!=='general'||!pending);
+  if(panel.hidden)return;
   const standby=state.status==='running'&&state.standby;
   const id=switchTarget||(pending?draft:standby||saved);
   const node=state.nodes.find(n=>n.id===id);
   const phase=switchTarget?'switching':pending?'applyNode':!id?'none':
    standby?'inStandby':state.status==='running'?'active':
-   on()?'switching':state.status==='off'?'chosenOnly':'savedNode';
+   on()?state.status:state.status==='off'?'chosenOnly':'savedNode';
   const group=groups().find(g=>g.id===node?.group);
   const label=node?(group?group.name+' / ':'')+node.name:id&&state.active||'—';
   if(panel.dataset.phase!==phase){
@@ -220,7 +221,10 @@ function mount(host, request, language, readonly) {
     if(chosen||n.id===state.standby){
      const tag=document.createElement('em');
      tag.textContent=state.standby?t(n.id===state.standby?'inStandby':'chosen'):'✓';
-     if(!state.standby)tag.setAttribute('aria-label',t('savedNode'));
+     if(!state.standby){
+      tag.setAttribute('role','img');
+      tag.setAttribute('aria-label',t('savedNode'));
+     }
      row.classList.add('on');
      // Keep the badge in the same space as Use, even on long node names.
      if(!state.standby){tag.className='nodeAction';row.append(tag)}
@@ -357,6 +361,8 @@ function mount(host, request, language, readonly) {
   if(!next.options||!Array.isArray(next.groups)||!Array.isArray(next.nodes))throw Error();
   const prior=state.status;
   state=next;
+  // Only a requested change of node counts as switching across restart polls.
+  if(!['starting','waiting'].includes(next.status)||next.options.selected!==switchTarget)switchTarget='';
   if(action==='init')dirtyGeo=!!next.geoPending;
   const sync=['init','apply','start'].includes(action);
   // Updating the rules saves their addresses, and nothing else.
@@ -503,7 +509,9 @@ function mount(host, request, language, readonly) {
   if(action!=='poll'){attempts=0;message()}
   const result=action==='check'?'ms':action==='dnsCheck'?'dnsMs':'';
   const applying=action==='apply'||action==='start';
-  if(action==='use')switchTarget=extra.id;
+  const target=action==='use'?extra.id:applying?extra.options.selected:'';
+  const previous=switchTarget,priorState=state;
+  if(target&&target!==(state.standby||state.options.selected))switchTarget=target;
   function failed(key,value){
    const msg=t(key)+(value?' '+value:'');
    if(result)notify(result,msg,'warn');
@@ -543,7 +551,7 @@ function mount(host, request, language, readonly) {
    if(tab==='nodes'&&action!=='poll')await loadSource(library());
   }catch(e){failed('service')}
   finally{
-   if(action==='use')switchTarget='';
+   if(state===priorState)switchTarget=previous;
    el('enabled').checked=on();
    if(!disposed&&action==='init'&&upgrading(state.upgrade))followUpgrade(state.upgrade);
    else{lock(false);schedule()}
@@ -560,6 +568,12 @@ function mount(host, request, language, readonly) {
  el('back').onclick=()=>{closeEditor();openGroup()};
  el('change').onclick=()=>root.querySelector('[data-tab=nodes]').click();
  el('find').placeholder=t('find');el('find').setAttribute('aria-label',t('find'));
+ // Browsers can consider a control behind the sticky panel fully visible.
+ el('nodes').addEventListener('focusin',({target})=>{
+  const panel=el('nodeNotice');
+  if(!panel.hidden&&target.getBoundingClientRect().top<panel.getBoundingClientRect().bottom)
+   target.scrollIntoView({block:'center'});
+ });
  el('find').oninput=()=>rows();
  el('testAll').onclick=()=>testAll();
  el('listAdd').onclick=()=>el('new').onclick();

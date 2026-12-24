@@ -13,7 +13,8 @@ h1{font-size:22px;line-height:1.35;font-weight:700;margin:0}
 #nodeNotice[data-phase=active] #nodePhase:before{background:#1a9672}
 #nodeNotice[data-phase=switching] #nodePhase:before,#nodeNotice[data-phase=applyNode] #nodePhase:before,#nodeNotice[data-phase=inStandby] #nodePhase:before{background:#d28a16}
 #nodeTarget{font-size:15px;text-align:left}
-.node{scroll-margin-top:80px}
+.node,#nodes :is(button,input,select,textarea){scroll-margin-top:80px}
+#nodeNotice[data-phase=applyNode]{position:static}
 #version{font-size:13px;color:var(--hint)}
 .panel{padding:0 20px 20px;background:#fff;box-shadow:0 7px 21px #16193420;border-radius:5px}
 nav{display:flex;gap:24px;overflow:auto;white-space:nowrap;border-bottom:1px solid var(--line);margin-bottom:20px}

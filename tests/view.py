@@ -202,8 +202,21 @@ with sync_playwright() as pw:
         assert q('selected').input_value()=='one' and q('apply').is_disabled()
         q('enabled').check()
         assert page.evaluate('last.action')=='start'
+        assert q('nodeNotice').is_hidden()
+        tab('nodes')
+        assert q('nodeNotice').get_attribute('data-phase')=='starting'
+        tab('general')
         q('test').wait_for(state='visible',timeout=6000)
         assert q('feedback').is_visible() and q('feedback').get_attribute('class')==''
+        if locale=='en':
+            tab('network')
+            page.evaluate('window.restarting=true')
+            q('quic').check()
+            q('apply').click()
+            tab('nodes')
+            assert q('nodeNotice').get_attribute('data-phase')=='starting'
+            tab('general')
+            q('test').wait_for(state='visible',timeout=6000)
         page.evaluate('window.restarting=true')
         q('mode').select_option('global')
         q('apply').click()
@@ -258,8 +271,11 @@ with sync_playwright() as pw:
         assert 'Node 01' in q('nodeTarget').text_content()
         assert q('apply').is_enabled()
         q('apply').click()
-        assert q('nodeNotice').get_attribute('data-phase')=='chosenOnly' and q('apply').is_disabled()
+        assert q('nodeNotice').is_hidden() and q('apply').is_disabled()
+        tab('nodes')
+        assert q('nodeNotice').get_attribute('data-phase')=='chosenOnly'
         assert q('nodeNotice').bounding_box()['height']==height
+        tab('general')
         assert not errors,errors
         if locale=='en':
             assert q('upgrade').is_enabled()
@@ -534,6 +550,22 @@ with sync_playwright() as pw:
         assert not q('list').is_visible() and q('addGroup').is_visible()
         assert q('nodeNotice').get_attribute('data-phase')=='none'
         shot('empty')
+        if locale=='en':
+            page.evaluate('''() => {
+                sample.nodes=Array.from({length:12},(_,i)=>({id:'n'+i,name:'Node '+i,group:'manual',manual:true}));
+                sample.options.selected='n0';sample.status='waiting';
+            }''')
+            page.evaluate(mounted,locale)
+            page.locator('[data-tab=nodes]').click()
+            assert q('nodeNotice').get_attribute('data-phase')=='waiting'
+            assert page.locator('.node em[role=img]').get_attribute('aria-label')=='Saved node'
+            page.set_viewport_size({'width':375,'height':580})
+            page.locator('.node button').last.focus()
+            for _ in range(32):
+                page.keyboard.press('Shift+Tab')
+                focused=page.locator('.node button:focus')
+                box=q('nodeNotice').bounding_box()
+                assert focused.bounding_box()['y']>=box['y']+box['height']
         assert not errors,errors
         print(locale,'list ok')
         page.close()
