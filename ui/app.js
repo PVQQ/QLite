@@ -20,7 +20,7 @@ function mount(host, request, language, readonly) {
  let state={nodes:[],groups:[]},busy=false,dirtyGeo=false,editing='',timer,attempts=0,disposed=false;
  let tab='general',pending=false,sourceURL='',adding=false;
  // Only routers with more memory than the E750 list the nodes and test them.
- let testing=false,switching=false,refresher;
+ let testing=false,switchTarget='',refresher;
  const results=new Map();
  const on=()=>['running','starting','waiting'].includes(state.status);
  const groupID=()=>el('group').value;
@@ -47,6 +47,31 @@ function mount(host, request, language, readonly) {
   n.className=(id==='ms'||id==='dnsMs'?'result ':'')+kind;
  }
  const message=(value='',warn=false)=>notify('message',value,warn?'warn':'');
+ // Keep the panel mounted while the selection and service status change.
+ function nodePanel(){
+  const panel=el('nodeNotice');
+  panel.hidden=tab!=='nodes'&&(tab!=='general'||state.full)||!state.options;
+  if(panel.hidden)return;
+  const saved=state.options.selected;
+  const draft=!state.full&&el('selected').value;
+  const pending=draft&&draft!==saved;
+  const standby=state.status==='running'&&state.standby;
+  const id=switchTarget||(pending?draft:standby||saved);
+  const node=state.nodes.find(n=>n.id===id);
+  const phase=switchTarget?'switching':pending?'applyNode':!id?'none':
+   standby?'inStandby':state.status==='running'?'active':
+   on()?'switching':state.status==='off'?'chosenOnly':'savedNode';
+  const group=groups().find(g=>g.id===node?.group);
+  const label=node?(group?group.name+' / ':'')+node.name:id&&state.active||'—';
+  if(panel.dataset.phase!==phase){
+   panel.dataset.phase=phase;
+   text('nodePhase',t(phase));
+  }
+  if(el('nodeTarget').textContent!==label){
+   text('nodeTarget',label);
+   el('nodeTarget').title=label;
+  }
+ }
  function lock(value){
   busy=value;
   const blocked=!!(busy||readonly||state.stateError||!state.options);
@@ -58,8 +83,7 @@ function mount(host, request, language, readonly) {
   el('details').disabled=blocked||empty;
   el('view').disabled=el('use').disabled=blocked||!el('managed').value;
   el('apply').disabled=blocked||empty||!dirty();
-  const newPick=!state.full&&!empty&&state.options&&el('selected').value!==state.options.selected;
-  text('pickLabel',t(newPick?'applyNode':'select'));
+  nodePanel();
   el('rename').disabled=blocked||!currentGroup()||el('groupName').value.trim()===currentGroup()?.name;
   el('refresh').disabled=blocked||!sourceURL;
   el('group').disabled=blocked||adding;
@@ -195,7 +219,8 @@ function mount(host, request, language, readonly) {
     button(verdict(n.id),()=>testOne(n.id),n.id);
     if(chosen||n.id===state.standby){
      const tag=document.createElement('em');
-     tag.textContent=t(n.id===state.standby?'inStandby':state.standby?'chosen':state.status==='off'?'selectedOff':'current');
+     tag.textContent=state.standby?t(n.id===state.standby?'inStandby':'chosen'):'✓';
+     if(!state.standby)tag.setAttribute('aria-label',t('savedNode'));
      row.classList.add('on');
      // Keep the badge in the same space as Use, even on long node names.
      if(!state.standby){tag.className='nodeAction';row.append(tag)}
@@ -379,15 +404,6 @@ function mount(host, request, language, readonly) {
    switchTo(next.full?'nodes':'general');feedback();message(t(next.full?'pickNode':'pending'));
    if(next.full&&next.focus)el('group').value=groupOf(next.focus)||'manual';
   }
-  if(action==='use'){
-   // The selected row already carries a badge. Announce changes without
-   // inserting a banner above the list or moving the next click target.
-   switching=['waiting','starting'].includes(next.status);
-   text('nodeNotice',t(switching?'switching':on()?'switched':'chosenOnly'));
-  }
-  if(switching&&!['waiting','starting'].includes(next.status)){
-   switching=false;text('nodeNotice',next.status==='running'?t('switched'):'');
-  }
   if(action==='deleteNode')closeEditor();
   if(['geo','resetGeo'].includes(action)){dirtyGeo=true;feedback();message(t('pendingGeo'))}
   if(['apply','start','stop'].includes(action)){
@@ -487,6 +503,7 @@ function mount(host, request, language, readonly) {
   if(action!=='poll'){attempts=0;message()}
   const result=action==='check'?'ms':action==='dnsCheck'?'dnsMs':'';
   const applying=action==='apply'||action==='start';
+  if(action==='use')switchTarget=extra.id;
   function failed(key,value){
    const msg=t(key)+(value?' '+value:'');
    if(result)notify(result,msg,'warn');
@@ -526,6 +543,7 @@ function mount(host, request, language, readonly) {
    if(tab==='nodes'&&action!=='poll')await loadSource(library());
   }catch(e){failed('service')}
   finally{
+   if(action==='use')switchTarget='';
    el('enabled').checked=on();
    if(!disposed&&action==='init'&&upgrading(state.upgrade))followUpgrade(state.upgrade);
    else{lock(false);schedule()}
@@ -536,7 +554,7 @@ function mount(host, request, language, readonly) {
  for(const k of fields)el(k).oninput=()=>{message();feedback();lock(false)};
  el('group').onchange=()=>openGroup();
  el('managed').onchange=()=>lock(false);
- el('use').onclick=()=>{el('selected').value=el('managed').value;switchTo('general');feedback();text('nodeNotice',el('selected').value!==state.options.selected?t('applyNode'):'')};
+ el('use').onclick=()=>{el('selected').value=el('managed').value;switchTo('general');feedback()};
  el('goAdd').onclick=el('new').onclick=()=>editor({Port:443,Fingerprint:'chrome',Spider:'/'},true);
  el('goImport').onclick=()=>{switchTo('nodes');openGroup(true)};
  el('back').onclick=()=>{closeEditor();openGroup()};

@@ -253,10 +253,13 @@ with sync_playwright() as pw:
         q('use').click()
         assert not q('message').is_visible()
         assert q('selected').input_value()=='three' and q('enabled').is_enabled()
-        assert q('pickLabel').is_visible() and 'Apply to save' in q('pickLabel').text_content()
+        assert q('nodeNotice').is_visible() and 'Apply to save' in q('nodePhase').text_content()
+        height=q('nodeNotice').bounding_box()['height']
+        assert 'Node 01' in q('nodeTarget').text_content()
         assert q('apply').is_enabled()
         q('apply').click()
-        assert 'Apply to save' not in q('pickLabel').text_content() and q('apply').is_disabled()
+        assert q('nodeNotice').get_attribute('data-phase')=='chosenOnly' and q('apply').is_disabled()
+        assert q('nodeNotice').bounding_box()['height']==height
         assert not errors,errors
         if locale=='en':
             assert q('upgrade').is_enabled()
@@ -426,15 +429,20 @@ with sync_playwright() as pw:
         page.evaluate("calls.length=0")
         target=row('日本 02')
         target.scroll_into_view_if_needed()
+        assert q('nodeNotice').get_attribute('data-phase')=='active'
+        height=q('nodeNotice').bounding_box()['height']
         top=target.bounding_box()['y']
         target.locator('button').nth(1).click()
         assert not q('message').is_visible() and abs(target.bounding_box()['y']-top)<1
+        assert q('nodeNotice').get_attribute('data-phase')=='switching'
+        assert q('nodeNotice').bounding_box()['height']==height
         page.wait_for_function("calls.some(c=>c.action==='state')",timeout=6000)
         page.wait_for_timeout(150)
         first=page.evaluate("calls[0]")
         assert first=={'action':'use','id':'three'} and row('日本 02').locator('em').count()==1 and row('香港 01').locator('em').count()==0
         assert not q('message').is_visible() and abs(target.bounding_box()['y']-top)<1
-        assert q('nodeNotice').text_content()
+        assert q('nodeNotice').get_attribute('data-phase')=='active'
+        assert '日本 02' in q('nodeTarget').text_content() and q('nodeNotice').bounding_box()['height']==height
         page.locator('[data-tab=general]').click()
         assert q('mode').input_value()=='global' and q('failover').is_checked() and q('apply').is_enabled() and q('nodeName').text_content()=='日本 02'
         q('apply').click()
@@ -456,9 +464,16 @@ with sync_playwright() as pw:
         target.scroll_into_view_if_needed()
         top=target.bounding_box()['y']
         target.locator('button.nodeAction').click()
-        assert target.locator('em').inner_text()==('Selected · Off' if locale=='en' else '已选 · 未启用')
+        assert q('nodeNotice').get_attribute('data-phase')=='chosenOnly'
+        assert '香港 01' in q('nodeTarget').text_content() and q('nodeNotice').bounding_box()['height']==height
         assert not q('message').is_visible() and abs(target.bounding_box()['y']-top)<1
         shot('selected-off')
+        page.evaluate("sample.nodes.find(n=>n.name==='香港 01').name='香港 01'.repeat(50)")
+        page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)
+        page.locator('[data-tab=nodes]').click()
+        assert q('nodeTarget').evaluate('n=>n.scrollWidth>n.clientWidth')
+        assert q('nodeNotice').bounding_box()['height']==height
+        page.evaluate("sample.nodes.find(n=>n.name.startsWith('香港 01')).name='香港 01'")
         page.evaluate("sample.status='running';sample.options.selected='three';sample.active='日本 02'")
         # The router changed to a standby node.
         page.evaluate("sample.standby='one'")
@@ -517,6 +532,7 @@ with sync_playwright() as pw:
         assert q('addLinks').is_visible() and not q('nodeRow').is_visible()
         page.locator('[data-tab=nodes]').click()
         assert not q('list').is_visible() and q('addGroup').is_visible()
+        assert q('nodeNotice').get_attribute('data-phase')=='none'
         shot('empty')
         assert not errors,errors
         print(locale,'list ok')
