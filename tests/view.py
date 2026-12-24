@@ -202,8 +202,25 @@ with sync_playwright() as pw:
         assert q('selected').input_value()=='one' and q('apply').is_disabled()
         q('enabled').check()
         assert page.evaluate('last.action')=='start'
+        assert q('nodeNotice').get_attribute('data-phase')=='starting'
+        if locale=='en':
+            page.evaluate("sample.status='waiting'")
+            page.wait_for_function("document.getElementById('nodeNotice').dataset.phase==='waiting'")
+            page.evaluate("sample.status='running'")
         q('test').wait_for(state='visible',timeout=6000)
         assert q('feedback').is_visible() and q('feedback').get_attribute('class')==''
+        if locale=='en':
+            for field,value,phase in [('quic',True,'starting'),('selected','two','switching'),('selected','one','switching')]:
+                page.evaluate('window.restarting=true')
+                if field=='quic':
+                    tab('network')
+                    q(field).set_checked(value)
+                    tab('general')
+                else:q(field).select_option(value)
+                q('apply').click()
+                assert q('nodeNotice').get_attribute('data-phase')==phase
+                q('test').wait_for(state='visible',timeout=6000)
+                assert q('nodeNotice').get_attribute('data-phase')=='active'
         page.evaluate('window.restarting=true')
         q('mode').select_option('global')
         q('apply').click()

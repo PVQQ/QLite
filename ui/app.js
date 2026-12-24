@@ -60,7 +60,7 @@ function mount(host, request, language, readonly) {
   const node=state.nodes.find(n=>n.id===id);
   const phase=switchTarget?'switching':pending?'applyNode':!id?'none':
    standby?'inStandby':state.status==='running'?'active':
-   on()?'switching':state.status==='off'?'chosenOnly':'savedNode';
+   on()?state.status:state.status==='off'?'chosenOnly':'savedNode';
   const group=groups().find(g=>g.id===node?.group);
   const label=node?(group?group.name+' / ':'')+node.name:id&&state.active||'—';
   if(panel.dataset.phase!==phase){
@@ -356,6 +356,7 @@ function mount(host, request, language, readonly) {
   }
   if(!next.options||!Array.isArray(next.groups)||!Array.isArray(next.nodes))throw Error();
   const prior=state.status;
+  if(next.status!=='starting'||next.options.selected!==switchTarget)switchTarget='';
   state=next;
   if(action==='init')dirtyGeo=!!next.geoPending;
   const sync=['init','apply','start'].includes(action);
@@ -503,8 +504,10 @@ function mount(host, request, language, readonly) {
   if(action!=='poll'){attempts=0;message()}
   const result=action==='check'?'ms':action==='dnsCheck'?'dnsMs':'';
   const applying=action==='apply'||action==='start';
-  if(action==='use')switchTarget=extra.id;
+  const target=action==='use'?extra.id:action==='apply'?extra.options.selected:'';
+  if(action==='use'||applying)switchTarget=target&&target!==state.options.selected?target:'';
   function failed(key,value){
+   if(action==='use'||applying)switchTarget='';
    const msg=t(key)+(value?' '+value:'');
    if(result)notify(result,msg,'warn');
    else if(applying)feedback(msg,'warn');
@@ -543,7 +546,6 @@ function mount(host, request, language, readonly) {
    if(tab==='nodes'&&action!=='poll')await loadSource(library());
   }catch(e){failed('service')}
   finally{
-   if(action==='use')switchTarget='';
    el('enabled').checked=on();
    if(!disposed&&action==='init'&&upgrading(state.upgrade))followUpgrade(state.upgrade);
    else{lock(false);schedule()}
