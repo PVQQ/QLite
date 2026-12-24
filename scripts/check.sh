@@ -4,6 +4,8 @@ go test -count=1 ./...
 go vet ./...
 for s in scripts/*.sh root/etc/init.d/q-lite root/usr/libexec/rpcd/q-lite root/usr/lib/q-lite/*; do sh -n "$s"; done
 sh -n install.sh
+python3 -B scripts/sync_geo.py --check
+python3 -B tests/sync_geo.py
 python3 -B tests/pin.py
 python3 -B tests/offline.py
 python3 -B tests/probe.py

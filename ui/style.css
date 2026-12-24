@@ -6,6 +6,7 @@ header{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;padding:21px 16
 h1{font-size:22px;line-height:1.35;font-weight:700;margin:0}
 #upgrade{margin-left:auto;font-size:13px}
 #upgradeInfo{margin:0 12px 14px;overflow-wrap:anywhere}
+#nodeNotice{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #version{font-size:13px;color:var(--hint)}
 .panel{padding:0 20px 20px;background:#fff;box-shadow:0 7px 21px #16193420;border-radius:5px}
 nav{display:flex;gap:24px;overflow:auto;white-space:nowrap;border-bottom:1px solid var(--line);margin-bottom:20px}

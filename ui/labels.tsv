@@ -46,7 +46,8 @@ delay	Delay after network is ready (s)	网络就绪后延迟启动（秒）	網�
 geo	Geo rules	Geo 规则库	Geo 規則庫
 builtin	Bundled Lite rules	内置 Lite 规则	內建 Lite 規則
 downloaded	Downloaded Lite rules	已下载的 Lite 规则	已下載的 Lite 規則
-update	Update rules	更新规则	更新規則
+update	Manually update GEO	手动更新 GEO	手動更新 GEO
+liteGeoHint	Update GeoIP Lite and Geosite Lite here, then select Apply.	在这里手动更新精简版 GeoIP 和 Geosite，完成后点击「应用」。	在這裡手動更新精簡版 GeoIP 和 Geosite，完成後按「套用」。
 reset	Use bundled rules	恢复内置规则	還原內建規則
 pending	Choose a node and apply your changes.	选好节点后点击应用。	選好節點後按下套用。
 apply	Apply	应用	套用
@@ -189,7 +190,7 @@ never	Never	关闭	關閉
 daily	Every day	每天	每天
 threeDays	Every 3 days	每 3 天	每 3 天
 weekly	Every week	每周	每週
-autoHint	Runs only while Q Lite is on, in the time zone of the router. A missed update is made up for, and a failed one is tried again after an hour. If the rules or your node changed, proxied connections drop for a few seconds.	只在 Q Lite 运行时进行，按路由器的时区。错过的会补上，失败后隔一小时重试。规则或当前节点有变化时，代理连接会断开几秒。	只在 Q Lite 執行時進行，按路由器的時區。錯過的會補上，失敗後隔一小時重試。規則或目前節點有變化時，代理連線會中斷幾秒。
+autoHint	Runs only while Q Lite is on, in the time zone of the router. A missed update is made up for, and failed downloads are retried after an hour. If the rules or your node changed, proxied connections drop for a few seconds.	只在 Q Lite 运行时进行，按路由器的时区。错过的会补上，下载失败后隔一小时重试。规则或当前节点有变化时，代理连接会断开几秒。	只在 Q Lite 執行時進行，按路由器的時區。錯過的會補上，下載失敗後隔一小時重試。規則或目前節點有變化時，代理連線會中斷幾秒。
 moved	Your node has changed. Q Lite moved to the new one with the same name.	当前节点的参数变了，已换到同名的新节点。	目前節點的參數變了，已換到同名的新節點。
 checkUpgrade	Check for updates	检查更新	檢查更新
 upgradeChecking	Checking for updates…	正在检查更新…	正在檢查更新…

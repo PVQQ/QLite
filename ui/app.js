@@ -63,6 +63,7 @@ function mount(host, request, language, readonly) {
   el('group').disabled=blocked||adding;
   show('test',state.status==='running');
   show('reset',state.customGeo);
+  show('liteGeoHint',!state.full);
   show('delayRow',el('boot').checked);
   show('udpHint',!el('udp').checked);
   show('quicHint',el('quic').checked);
@@ -371,11 +372,13 @@ function mount(host, request, language, readonly) {
    if(next.full&&next.focus)el('group').value=groupOf(next.focus)||'manual';
   }
   if(action==='use'){
-   switching=on();message(t(switching?'switching':'chosenOnly'));
-   if(!next.restarting&&next.status==='running'){switching=false;message(t('switched'))}
+   // The selected row already carries a badge. Announce changes without
+   // inserting a banner above the list or moving the next click target.
+   switching=['waiting','starting'].includes(next.status);
+   text('nodeNotice',t(switching?'switching':on()?'switched':'chosenOnly'));
   }
   if(switching&&!['waiting','starting'].includes(next.status)){
-   switching=false;if(next.status==='running')message(t('switched'));
+   switching=false;text('nodeNotice',next.status==='running'?t('switched'):'');
   }
   if(action==='deleteNode')closeEditor();
   if(['geo','resetGeo'].includes(action)){dirtyGeo=true;feedback();message(t('pendingGeo'))}
@@ -525,7 +528,7 @@ function mount(host, request, language, readonly) {
  for(const k of fields)el(k).oninput=()=>{message();feedback();lock(false)};
  el('group').onchange=()=>openGroup();
  el('managed').onchange=()=>lock(false);
- el('use').onclick=()=>{el('selected').value=el('managed').value;switchTo('general');feedback();if(dirty())message(t('pending'))};
+ el('use').onclick=()=>{el('selected').value=el('managed').value;switchTo('general');feedback();text('nodeNotice',dirty()?t('pending'):'')};
  el('goAdd').onclick=el('new').onclick=()=>editor({Port:443,Fingerprint:'chrome',Spider:'/'},true);
  el('goImport').onclick=()=>{switchTo('nodes');openGroup(true)};
  el('back').onclick=()=>{closeEditor();openGroup()};

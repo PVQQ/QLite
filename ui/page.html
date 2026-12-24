@@ -7,6 +7,7 @@
    <button data-tab="network" data-t="network"></button><button data-tab="diagnostics" data-t="diagnostics"></button>
   </nav>
   <div class="content">
+   <span id="nodeNotice" role="status" aria-atomic="true"></span>
    <aside id="message" role="status" hidden></aside>
    <section id="general">
     <div class="overview">
@@ -82,6 +83,7 @@
     <p id="quicHint" data-t="quicHint"></p>
     <h2 data-t="geo"></h2>
     <div class="row"><span data-t="ruleOrigin"></span><span id="geoState"></span></div>
+    <p id="liteGeoHint" data-t="liteGeoHint" hidden></p>
     <p id="geoHint" data-t="geoHint" hidden></p>
     <div class="row"><span id="siteLabel"></span><code id="siteVer"></code></div>
     <div class="row"><span id="ipLabel"></span><code id="ipVer"></code></div>

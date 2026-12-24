@@ -95,7 +95,11 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('--xray-source',type=Path,help='pinned Xray-core source tarball')
     p.add_argument('--platform',choices=VERSIONS,help='build one package only')
+    p.add_argument('--release',action='store_true',help='sync GEO and README before building release candidates')
     a=p.parse_args()
+    if a.release:
+        from sync_geo import sync
+        sync()
     OUT.mkdir(exist_ok=True)
     for platform in VERSIONS:
         label=platform.upper()

@@ -26,6 +26,10 @@ with sync_playwright() as pw:
             window.$request=async (action,[cookie,obj,op,data])=>{
                 if(cookie!=='fixture'||obj!=='q-lite'||action!=='call') throw Error();
                 window.last=op==='action'?JSON.parse(data.payload):{};
+                if(last.action==='geo'||last.action==='resetGeo'){
+                    sample.customGeo=last.action==='geo';
+                    return {...sample};
+                }
                 if(last.action==='report')return {report:'Q Lite 0.1.2\\nstatus=running'};
                 if(last.action==='detail')return {node:{ID:last.id,Host:'node.example.org',Port:443,Name:'Node 01',Fingerprint:window.fp||'chrome'},manual:last.id==='local'};
                 if(last.action==='subscription')return {source:last.group==='sub1'?'https://example.org/token':'https://example.org/second'};
@@ -83,6 +87,15 @@ with sync_playwright() as pw:
         q('dnsCheck').click()
         assert all(s in q('dnsMs').text_content() for s in ['192.0.2.7','35 ms','www.google.com'])
         check('dns')
+        tab('network')
+        assert q('liteGeoHint').is_visible() and not q('autoRows').is_visible()
+        assert 'GEO' in q('update').text_content() and q('update').is_enabled()
+        q('update').click()
+        assert page.evaluate("last.action==='geo' && !last.options.geoipURL && !last.options.geositeURL")
+        assert q('reset').is_visible() and q('apply').is_enabled()
+        q('reset').click()
+        assert page.evaluate("last.action==='resetGeo'") and not q('reset').is_visible()
+        q('apply').click()
         tab('general')
         page.set_viewport_size({'width':930,'height':640})
         check('general')
@@ -238,6 +251,7 @@ with sync_playwright() as pw:
         q('import').click()
         assert q('group').input_value()=='sub2' and q('managed').input_value()=='three'
         q('use').click()
+        assert not q('message').is_visible()
         assert q('selected').input_value()=='three' and q('enabled').is_enabled()
         assert not errors,errors
         if locale=='en':
@@ -406,12 +420,17 @@ with sync_playwright() as pw:
         assert q('failoverHint').is_visible()
         q('change').click()
         page.evaluate("calls.length=0")
-        row('日本 02').locator('button').nth(1).click()
+        target=row('日本 02')
+        target.scroll_into_view_if_needed()
+        top=target.bounding_box()['y']
+        target.locator('button').nth(1).click()
+        assert not q('message').is_visible() and abs(target.bounding_box()['y']-top)<1
         page.wait_for_function("calls.some(c=>c.action==='state')",timeout=6000)
         page.wait_for_timeout(150)
         first=page.evaluate("calls[0]")
         assert first=={'action':'use','id':'three'} and row('日本 02').locator('em').count()==1 and row('香港 01').locator('em').count()==0
-        assert q('message').is_visible() and q('message').get_attribute('class')==''
+        assert not q('message').is_visible() and abs(target.bounding_box()['y']-top)<1
+        assert q('nodeNotice').text_content()
         page.locator('[data-tab=general]').click()
         assert q('mode').input_value()=='global' and q('failover').is_checked() and q('apply').is_enabled() and q('nodeName').text_content()=='日本 02'
         q('apply').click()

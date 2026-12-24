@@ -6,6 +6,14 @@
 
 安装后可在版本号旁[检查更新并升级](docs/install.md#升级)。
 
+## 核心与规则
+
+<!-- core-geo -->
+**Xray-core v26.11.9-udp64** 随 Q Lite 升级。内置 [GEO 规则](rules/README.md) 来自 MetaCubeX（2026-12-24 UTC）。
+<!-- /core-geo -->
+
+Lite 和 Full 均可[手动更新 GEO](docs/routing.md#geo-规则更新)。Full 还可每天、每 3 天或每周自动更新，默认关闭。
+
 ## 机型与安装包
 
 安装脚本按固件架构自动选包，支持 ARM32、ARM64、MIPS 和 MIPSEL。其他 GL.iNet 机型也可先[检查兼容性](docs/install.md#检查兼容性)。
