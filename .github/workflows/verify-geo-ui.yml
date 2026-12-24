@@ -1,0 +1,31 @@
+name: Check release sync and node switching
+on:
+  push:
+    branches: [verify/geo-ui-040]
+permissions:
+  contents: read
+jobs:
+  snapshot:
+    if: github.repository == 'PVQQ/QLite' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Verify release inputs and packaged UI
+        run: |
+          set -euo pipefail
+          python3 -B scripts/sync_geo.py --check
+          python3 -B tests/sync_geo.py
+          python3 -B scripts/build.py --release --platform mips
+          git diff --exit-code -- README.md rules/
+          python3 -m pip install -q playwright
+          export CHROMIUM="$(command -v google-chrome)"
+          python3 tests/view.py
