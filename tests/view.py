@@ -253,6 +253,10 @@ with sync_playwright() as pw:
         q('use').click()
         assert not q('message').is_visible()
         assert q('selected').input_value()=='three' and q('enabled').is_enabled()
+        assert q('pickLabel').is_visible() and 'Apply to save' in q('pickLabel').text_content()
+        assert q('apply').is_enabled()
+        q('apply').click()
+        assert 'Apply to save' not in q('pickLabel').text_content() and q('apply').is_disabled()
         assert not errors,errors
         if locale=='en':
             assert q('upgrade').is_enabled()
@@ -444,6 +448,18 @@ with sync_playwright() as pw:
             q('apply').click()
             assert page.evaluate("calls.at(-1).options.selected")=='two'
             page.evaluate("sample.options={...sample.options,selected:'three',mode:'global'};sample.active='日本 02'")
+        # Off is a saved selection, not an active connection. Keep the list still.
+        page.evaluate("sample.status='off';sample.options.selected='three';sample.standby=''")
+        page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)
+        page.locator('[data-tab=nodes]').click()
+        target=row('香港 01')
+        target.scroll_into_view_if_needed()
+        top=target.bounding_box()['y']
+        target.locator('button.nodeAction').click()
+        assert target.locator('em').inner_text()==('Selected · Off' if locale=='en' else '已选 · 未启用')
+        assert not q('message').is_visible() and abs(target.bounding_box()['y']-top)<1
+        shot('selected-off')
+        page.evaluate("sample.status='running';sample.options.selected='three';sample.active='日本 02'")
         # The router changed to a standby node.
         page.evaluate("sample.standby='one'")
         page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)

@@ -3,6 +3,7 @@ import argparse
 from datetime import date, datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -20,7 +21,12 @@ FILES = {
 
 
 def fetch(url, limit):
-    with urllib.request.urlopen(url, timeout=90) as response:
+    request = urllib.request.Request(url)
+    # Never forward credentials to release downloads or redirect destinations.
+    token = os.environ.get('GH_TOKEN')
+    if url == LATEST and token:
+        request.add_unredirected_header('Authorization', 'Bearer ' + token)
+    with urllib.request.urlopen(request, timeout=90) as response:
         if not response.url.startswith('https://'):
             raise ValueError('expected HTTPS')
         data = response.read(limit + 1)
@@ -66,7 +72,7 @@ def download():
 
 def render(root, day, files):
     readme = (root / 'README.md').read_text()
-    line = (f'**Xray-core v{VERSION}** 随 Q Lite 升级。内置 [GEO 规则](rules/README.md) 来自 MetaCubeX'
+    line = (f'**Xray-core v{VERSION}** 随 Q Lite 升级。当前源码使用 [MetaCubeX GEO 快照](rules/README.md)'
             f'（{day} UTC）。')
     pattern = r'(?<=<!-- core-geo -->\n).*?(?=\n<!-- /core-geo -->)'
     if readme.count('<!-- core-geo -->') != 1 or readme.count('<!-- /core-geo -->') != 1:
@@ -74,11 +80,11 @@ def render(root, day, files):
     new, count = re.subn(pattern, lambda _: line, readme, flags=re.S)
     if count != 1:
         raise ValueError('invalid README markers')
-    rules = f"""# 内置 GEO 规则
+    rules = f"""# 源码内置的 GEO 规则
 
 [MetaCubeX/meta-rules-dat]({PROJECT}) · 上游快照 {day} UTC · [许可](META-LICENSE)
 
-Lite 使用精简版 GeoIP 和 Geosite。Full 使用精简版 GeoIP 和完整版 Geosite。安装包仅重命名文件，保留原始内容。
+Lite 使用精简版 GeoIP 和 Geosite。Full 使用精简版 GeoIP 和完整版 Geosite。构建时仅重命名文件，保留原始内容。已发布的安装包请以对应版本的规则清单为准。
 
 | 上游文件 | 仓库文件 | SHA-256 |
 |---|---|---|

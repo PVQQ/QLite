@@ -1,8 +1,8 @@
-# 内置 GEO 规则
+# 源码内置的 GEO 规则
 
 [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) · 上游快照 2026-12-24 UTC · [许可](META-LICENSE)
 
-Lite 使用精简版 GeoIP 和 Geosite。Full 使用精简版 GeoIP 和完整版 Geosite。安装包仅重命名文件，保留原始内容。
+Lite 使用精简版 GeoIP 和 Geosite。Full 使用精简版 GeoIP 和完整版 Geosite。构建时仅重命名文件，保留原始内容。已发布的安装包请以对应版本的规则清单为准。
 
 | 上游文件 | 仓库文件 | SHA-256 |
 |---|---|---|
