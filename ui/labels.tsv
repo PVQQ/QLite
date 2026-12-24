@@ -149,9 +149,7 @@ inStandby	Standby in use	备用中	備用中
 chosen	Your node	原节点	原節點
 switch	Use	使用	使用
 switching	Switching node…	正在切换节点…	正在切換節點…
-switched	Node switched.	已切换节点。	已切換節點。
-selectedOff	Selected · Off	已选 · 未启用	已選 · 未啟用
-applyNode	Node · Apply to save	节点 · 点击应用	節點 · 按下套用
+applyNode	Selection pending · Apply to save	已选择节点，点击「应用」生效	已選擇節點，按「套用」生效
 chosenOnly	Node selected. Q Lite is off.	已选择节点，Q Lite 当前未运行。	已選擇節點，Q Lite 目前未執行。
 pickNode	Press Use next to a node.	点节点旁边的「使用」即可切换。	按節點旁的「使用」即可切換。
 find	Search nodes	搜索节点	搜尋節點

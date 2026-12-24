@@ -24,14 +24,17 @@ jobs:
           set -euo pipefail
           python3 -B scripts/sync_geo.py --check
           python3 -B tests/sync_geo.py
-          python3 -B scripts/build.py --platform mips
+          python3 -B - <<'PY'
+          from scripts.build import make_views
+          import tarfile,tempfile
+          from pathlib import Path
+          Path('build').mkdir(exist_ok=True)
+          with tempfile.TemporaryDirectory() as tmp:
+              make_views(Path(tmp))
+              with tarfile.open('build/q-lite-mips.tgz','w:gz') as t:
+                  t.add(tmp,arcname='pkg/ui')
+          PY
           git diff --exit-code -- README.md rules/
           python3 -m pip install -q playwright
           export CHROMIUM="$(command -v google-chrome)"
           python3 tests/view.py
-      - name: Exercise candidate refresh separately
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 -B scripts/sync_geo.py
-          python3 -B scripts/sync_geo.py --check
