@@ -1,0 +1,36 @@
+name: Validate upstream GEO snapshot
+on:
+  push:
+    branches: [verify/geo-source-040]
+permissions:
+  contents: write
+jobs:
+  snapshot:
+    if: github.repository == 'PVQQ/QLite' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Verify GEO and store checked DAT blobs for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B scripts/sync_geo.py
+          python3 -B scripts/sync_geo.py --check
+          cat rules/README.md
+          for path in rules/geoip.dat rules/geosite.dat rules/geosite-full.dat; do
+            sha=$(git hash-object "$path")
+            if ! git diff --quiet -- "$path"; then
+              python3 -c 'import json,base64,sys;print(json.dumps(dict(content=base64.b64encode(open(sys.argv[1],"rb").read()).decode(),encoding="base64")))' "$path" | gh api -X POST repos/PVQQ/QLite/git/blobs --input - --jq .sha | grep -Fx "$sha"
+            fi
+            echo "BLOB $path $sha"
+          done
