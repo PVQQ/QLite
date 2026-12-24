@@ -26,6 +26,10 @@ with sync_playwright() as pw:
             window.$request=async (action,[cookie,obj,op,data])=>{
                 if(cookie!=='fixture'||obj!=='q-lite'||action!=='call') throw Error();
                 window.last=op==='action'?JSON.parse(data.payload):{};
+                if(last.action==='geo'||last.action==='resetGeo'){
+                    sample.customGeo=last.action==='geo';
+                    return {...sample};
+                }
                 if(last.action==='report')return {report:'Q Lite 0.1.2\\nstatus=running'};
                 if(last.action==='detail')return {node:{ID:last.id,Host:'node.example.org',Port:443,Name:'Node 01',Fingerprint:window.fp||'chrome'},manual:last.id==='local'};
                 if(last.action==='subscription')return {source:last.group==='sub1'?'https://example.org/token':'https://example.org/second'};
@@ -83,6 +87,15 @@ with sync_playwright() as pw:
         q('dnsCheck').click()
         assert all(s in q('dnsMs').text_content() for s in ['192.0.2.7','35 ms','www.google.com'])
         check('dns')
+        tab('network')
+        assert q('liteGeoHint').is_visible() and not q('autoRows').is_visible()
+        assert 'GEO' in q('update').text_content() and q('update').is_enabled()
+        q('update').click()
+        assert page.evaluate("last.action==='geo' && !last.options.geoipURL && !last.options.geositeURL")
+        assert q('reset').is_visible() and q('apply').is_enabled()
+        q('reset').click()
+        assert page.evaluate("last.action==='resetGeo'") and not q('reset').is_visible()
+        q('apply').click()
         tab('general')
         page.set_viewport_size({'width':930,'height':640})
         check('general')
@@ -189,8 +202,25 @@ with sync_playwright() as pw:
         assert q('selected').input_value()=='one' and q('apply').is_disabled()
         q('enabled').check()
         assert page.evaluate('last.action')=='start'
+        assert q('nodeNotice').get_attribute('data-phase')=='starting'
+        if locale=='en':
+            page.evaluate("sample.status='waiting'")
+            page.locator("#nodeNotice[data-phase='waiting']").wait_for(state='visible',timeout=6000)
+            page.evaluate("sample.status='running'")
         q('test').wait_for(state='visible',timeout=6000)
         assert q('feedback').is_visible() and q('feedback').get_attribute('class')==''
+        if locale=='en':
+            for field,value,phase in [('quic',True,'starting'),('selected','two','switching'),('selected','one','switching')]:
+                page.evaluate('window.restarting=true')
+                if field=='quic':
+                    tab('network')
+                    q(field).set_checked(value)
+                    tab('general')
+                else:q(field).select_option(value)
+                q('apply').click()
+                assert q('nodeNotice').get_attribute('data-phase')==phase
+                q('test').wait_for(state='visible',timeout=6000)
+                assert q('nodeNotice').get_attribute('data-phase')=='active'
         page.evaluate('window.restarting=true')
         q('mode').select_option('global')
         q('apply').click()
@@ -238,7 +268,15 @@ with sync_playwright() as pw:
         q('import').click()
         assert q('group').input_value()=='sub2' and q('managed').input_value()=='three'
         q('use').click()
+        assert not q('message').is_visible()
         assert q('selected').input_value()=='three' and q('enabled').is_enabled()
+        assert q('nodeNotice').is_visible() and 'Apply to save' in q('nodePhase').text_content()
+        height=q('nodeNotice').bounding_box()['height']
+        assert 'Node 01' in q('nodeTarget').text_content()
+        assert q('apply').is_enabled()
+        q('apply').click()
+        assert q('nodeNotice').get_attribute('data-phase')=='chosenOnly' and q('apply').is_disabled()
+        assert q('nodeNotice').bounding_box()['height']==height
         assert not errors,errors
         if locale=='en':
             assert q('upgrade').is_enabled()
@@ -406,12 +444,22 @@ with sync_playwright() as pw:
         assert q('failoverHint').is_visible()
         q('change').click()
         page.evaluate("calls.length=0")
-        row('日本 02').locator('button').nth(1).click()
+        target=row('日本 02')
+        target.scroll_into_view_if_needed()
+        assert q('nodeNotice').get_attribute('data-phase')=='active'
+        height=q('nodeNotice').bounding_box()['height']
+        top=target.bounding_box()['y']
+        target.locator('button').nth(1).click()
+        assert not q('message').is_visible() and abs(target.bounding_box()['y']-top)<1
+        assert q('nodeNotice').get_attribute('data-phase')=='switching'
+        assert q('nodeNotice').bounding_box()['height']==height
         page.wait_for_function("calls.some(c=>c.action==='state')",timeout=6000)
         page.wait_for_timeout(150)
         first=page.evaluate("calls[0]")
         assert first=={'action':'use','id':'three'} and row('日本 02').locator('em').count()==1 and row('香港 01').locator('em').count()==0
-        assert q('message').is_visible() and q('message').get_attribute('class')==''
+        assert not q('message').is_visible() and abs(target.bounding_box()['y']-top)<1
+        assert q('nodeNotice').get_attribute('data-phase')=='active'
+        assert '日本 02' in q('nodeTarget').text_content() and q('nodeNotice').bounding_box()['height']==height
         page.locator('[data-tab=general]').click()
         assert q('mode').input_value()=='global' and q('failover').is_checked() and q('apply').is_enabled() and q('nodeName').text_content()=='日本 02'
         q('apply').click()
@@ -425,6 +473,25 @@ with sync_playwright() as pw:
             q('apply').click()
             assert page.evaluate("calls.at(-1).options.selected")=='two'
             page.evaluate("sample.options={...sample.options,selected:'three',mode:'global'};sample.active='日本 02'")
+        # Off is a saved selection, not an active connection. Keep the list still.
+        page.evaluate("sample.status='off';sample.options.selected='three';sample.standby=''")
+        page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)
+        page.locator('[data-tab=nodes]').click()
+        target=row('香港 01')
+        target.scroll_into_view_if_needed()
+        top=target.bounding_box()['y']
+        target.locator('button.nodeAction').click()
+        assert q('nodeNotice').get_attribute('data-phase')=='chosenOnly'
+        assert '香港 01' in q('nodeTarget').text_content() and q('nodeNotice').bounding_box()['height']==height
+        assert not q('message').is_visible() and abs(target.bounding_box()['y']-top)<1
+        shot('selected-off')
+        page.evaluate("sample.nodes.find(n=>n.name==='香港 01').name='香港 01'.repeat(50)")
+        page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)
+        page.locator('[data-tab=nodes]').click()
+        assert q('nodeTarget').evaluate('n=>n.scrollWidth>n.clientWidth')
+        assert q('nodeNotice').bounding_box()['height']==height
+        page.evaluate("sample.nodes.find(n=>n.name.startsWith('香港 01')).name='香港 01'")
+        page.evaluate("sample.status='running';sample.options.selected='three';sample.active='日本 02'")
         # The router changed to a standby node.
         page.evaluate("sample.standby='one'")
         page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)
@@ -482,6 +549,7 @@ with sync_playwright() as pw:
         assert q('addLinks').is_visible() and not q('nodeRow').is_visible()
         page.locator('[data-tab=nodes]').click()
         assert not q('list').is_visible() and q('addGroup').is_visible()
+        assert q('nodeNotice').get_attribute('data-phase')=='none'
         shot('empty')
         assert not errors,errors
         print(locale,'list ok')

@@ -20,7 +20,7 @@ function mount(host, request, language, readonly) {
  let state={nodes:[],groups:[]},busy=false,dirtyGeo=false,editing='',timer,attempts=0,disposed=false;
  let tab='general',pending=false,sourceURL='',adding=false;
  // Only routers with more memory than the E750 list the nodes and test them.
- let testing=false,switching=false,refresher;
+ let testing=false,switchTarget='',refresher;
  const results=new Map();
  const on=()=>['running','starting','waiting'].includes(state.status);
  const groupID=()=>el('group').value;
@@ -47,6 +47,31 @@ function mount(host, request, language, readonly) {
   n.className=(id==='ms'||id==='dnsMs'?'result ':'')+kind;
  }
  const message=(value='',warn=false)=>notify('message',value,warn?'warn':'');
+ // Keep the panel mounted while the selection and service status change.
+ function nodePanel(){
+  const panel=el('nodeNotice');
+  panel.hidden=tab!=='nodes'&&(tab!=='general'||state.full)||!state.options;
+  if(panel.hidden)return;
+  const saved=state.options.selected;
+  const draft=!state.full&&el('selected').value;
+  const pending=draft&&draft!==saved;
+  const standby=state.status==='running'&&state.standby;
+  const id=switchTarget||(pending?draft:standby||saved);
+  const node=state.nodes.find(n=>n.id===id);
+  const phase=switchTarget?'switching':pending?'applyNode':!id?'none':
+   standby?'inStandby':state.status==='running'?'active':
+   on()?state.status:state.status==='off'?'chosenOnly':'savedNode';
+  const group=groups().find(g=>g.id===node?.group);
+  const label=node?(group?group.name+' / ':'')+node.name:id&&state.active||'—';
+  if(panel.dataset.phase!==phase){
+   panel.dataset.phase=phase;
+   text('nodePhase',t(phase));
+  }
+  if(el('nodeTarget').textContent!==label){
+   text('nodeTarget',label);
+   el('nodeTarget').title=label;
+  }
+ }
  function lock(value){
   busy=value;
   const blocked=!!(busy||readonly||state.stateError||!state.options);
@@ -58,11 +83,13 @@ function mount(host, request, language, readonly) {
   el('details').disabled=blocked||empty;
   el('view').disabled=el('use').disabled=blocked||!el('managed').value;
   el('apply').disabled=blocked||empty||!dirty();
+  nodePanel();
   el('rename').disabled=blocked||!currentGroup()||el('groupName').value.trim()===currentGroup()?.name;
   el('refresh').disabled=blocked||!sourceURL;
   el('group').disabled=blocked||adding;
   show('test',state.status==='running');
   show('reset',state.customGeo);
+  show('liteGeoHint',!state.full);
   show('delayRow',el('boot').checked);
   show('udpHint',!el('udp').checked);
   show('quicHint',el('quic').checked);
@@ -186,17 +213,24 @@ function mount(host, request, language, readonly) {
      const b=document.createElement('button');
      b.textContent=label;b.onclick=action;b.disabled=busy||readonly||state.stateError;
      if(data)b.dataset.try=data;
-     row.append(b);
+     row.append(b);return b;
     };
     const chosen=n.id===state.options.selected;
+    button(verdict(n.id),()=>testOne(n.id),n.id);
     if(chosen||n.id===state.standby){
      const tag=document.createElement('em');
-     tag.textContent=t(n.id===state.standby?'inStandby':state.standby?'chosen':'current');
-     name.append(tag);row.classList.add('on');
+     tag.textContent=state.standby?t(n.id===state.standby?'inStandby':'chosen'):'✓';
+     if(!state.standby)tag.setAttribute('aria-label',t('savedNode'));
+     row.classList.add('on');
+     // Keep the badge in the same space as Use, even on long node names.
+     if(!state.standby){tag.className='nodeAction';row.append(tag)}
+     else name.append(tag);
     }
-    button(verdict(n.id),()=>testOne(n.id),n.id);
     // A standby node may have left the list. It cannot be chosen then.
-    if((!chosen||state.standby)&&!(n.snapshot&&n.id===state.standby))button(t('switch'),()=>run('use',{id:n.id}));
+    if((!chosen||state.standby)&&!(n.snapshot&&n.id===state.standby)){
+     const use=button(t('switch'),()=>run('use',{id:n.id}));
+     if(!state.standby)use.className='nodeAction';
+    }
     button(t('details'),()=>run('detail',{id:n.id}));
     box.append(row);paintResult(n.id);
    }
@@ -322,6 +356,7 @@ function mount(host, request, language, readonly) {
   }
   if(!next.options||!Array.isArray(next.groups)||!Array.isArray(next.nodes))throw Error();
   const prior=state.status;
+  if(next.status!=='starting'||next.options.selected!==switchTarget)switchTarget='';
   state=next;
   if(action==='init')dirtyGeo=!!next.geoPending;
   const sync=['init','apply','start'].includes(action);
@@ -369,13 +404,6 @@ function mount(host, request, language, readonly) {
   if(action==='saveNode'){
    switchTo(next.full?'nodes':'general');feedback();message(t(next.full?'pickNode':'pending'));
    if(next.full&&next.focus)el('group').value=groupOf(next.focus)||'manual';
-  }
-  if(action==='use'){
-   switching=on();message(t(switching?'switching':'chosenOnly'));
-   if(!next.restarting&&next.status==='running'){switching=false;message(t('switched'))}
-  }
-  if(switching&&!['waiting','starting'].includes(next.status)){
-   switching=false;if(next.status==='running')message(t('switched'));
   }
   if(action==='deleteNode')closeEditor();
   if(['geo','resetGeo'].includes(action)){dirtyGeo=true;feedback();message(t('pendingGeo'))}
@@ -476,7 +504,10 @@ function mount(host, request, language, readonly) {
   if(action!=='poll'){attempts=0;message()}
   const result=action==='check'?'ms':action==='dnsCheck'?'dnsMs':'';
   const applying=action==='apply'||action==='start';
+  const target=action==='use'?extra.id:action==='apply'?extra.options.selected:'';
+  if(action==='use'||applying)switchTarget=target&&target!==state.options.selected?target:'';
   function failed(key,value){
+   if(action==='use'||applying)switchTarget='';
    const msg=t(key)+(value?' '+value:'');
    if(result)notify(result,msg,'warn');
    else if(applying)feedback(msg,'warn');
@@ -525,7 +556,7 @@ function mount(host, request, language, readonly) {
  for(const k of fields)el(k).oninput=()=>{message();feedback();lock(false)};
  el('group').onchange=()=>openGroup();
  el('managed').onchange=()=>lock(false);
- el('use').onclick=()=>{el('selected').value=el('managed').value;switchTo('general');feedback();if(dirty())message(t('pending'))};
+ el('use').onclick=()=>{el('selected').value=el('managed').value;switchTo('general');feedback()};
  el('goAdd').onclick=el('new').onclick=()=>editor({Port:443,Fingerprint:'chrome',Spider:'/'},true);
  el('goImport').onclick=()=>{switchTo('nodes');openGroup(true)};
  el('back').onclick=()=>{closeEditor();openGroup()};

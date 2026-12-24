@@ -31,3 +31,22 @@ jobs:
         run: sh scripts/check.sh
       - name: Check for data races
         run: go test -race ./...
+
+  view:
+    name: Chromium UI tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Package the web interface and test it with mock RPC
+        run: |
+          python -m pip install playwright
+          python -c "from scripts.build import make_views, Path; make_views(Path('pkg/ui'))"
+          mkdir -p build
+          tar czf build/q-lite-mips.tgz pkg/ui
+          CHROMIUM="$(command -v google-chrome)" python tests/view.py
