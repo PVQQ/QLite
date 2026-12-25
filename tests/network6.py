@@ -358,12 +358,13 @@ def lite(service, none):
     """Lite with nft looks for lost rules less often than Full, but it does look."""
     (LIB / 'full').unlink()
 
-    def tables():
-        return sorted(line for line in ns('router', 'nft list tables').splitlines() if line.endswith(' q_lite'))
+    def rules():
+        # The mainland ranges and other sets are left out.
+        return [ns('router', f'nft -t list table {family} q_lite', False) for family in ('ip', 'ip6')]
 
     def lose(title, want, command):
         expect(f'Lite, {title}', ask(**WEB), want | FOUR)
-        before = tables()
+        before = rules()
         # The page still says that everything works.
         ns('router', command)
         gone = {'world tcp': CLIENT6, 'world udp': CLIENT6}
@@ -372,7 +373,7 @@ def lite(service, none):
         expect('  the rules are gone', ask(**WEB), gone)
         for _ in range(45):
             time.sleep(1)
-            if tables() == before:
+            if rules() == before:
                 break
         time.sleep(3)
         # The kernel forwards mainland traffic again, too: it still comes from the client.

@@ -393,7 +393,8 @@ func render(lan string, tcpDNS bool) error {
 	failover := engine.Full && s.Profile.Settings.Failover
 	if failover {
 		// For replaceOutbounds. Only root can open the socket.
-		c["api"] = M{"tag": "api", "listen": runtimeDir + "/api", "services": []string{"HandlerService"}}
+		engine.Switchable(c)
+		c["api"] = M{"tag": "api", "listen": runtimeDir + "/api", "services": []string{"HandlerService", "RoutingService"}}
 	}
 	capacity := configureUDP(c)
 	_ = atomic(runtimeDir+"/udp-capacity", []byte(fmt.Sprint(capacity)))

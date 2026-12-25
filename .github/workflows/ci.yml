@@ -68,9 +68,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y busybox-static nftables iptables
           sudo modprobe -a nft_tproxy xt_TPROXY || sudo apt-get install -y "linux-modules-extra-$(uname -r)"
-          curl -fsSLo /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
-          echo 'b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82  /tmp/xray.zip' | sha256sum -c
+          # GitHub refuses a download now and then.
+          curl -fsSLo /tmp/xray.zip --retry 5 --retry-all-errors --retry-delay 5 https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-linux-64.zip
+          echo '70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e  /tmp/xray.zip' | sha256sum -c
           unzip -q /tmp/xray.zip xray -d /tmp
+      - name: Let the real core read the configs and change to another node
+        run: XRAY_TEST=/tmp/xray go test -count=1 ./...
       - name: Run the service between a client, a node and a small internet
         run: |
           CGO_ENABLED=0 go build -o /tmp/control ./cmd/q-lite

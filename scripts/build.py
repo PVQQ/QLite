@@ -14,7 +14,7 @@ import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'build'
-VERSION='26.11.9-udp64'
+VERSION='26.12.22'
 def categories(data):
     """Count the entries of a rule file, which is a list of tagged lengths."""
     count=pos=0

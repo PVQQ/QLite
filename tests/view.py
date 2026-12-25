@@ -20,7 +20,7 @@ with sync_playwright() as pw:
         page.set_content('<meta charset="utf-8"><style>body{background:#ebecf1;margin:12px}</style><div id="app"></div>')
         page.evaluate("""() => {
             window.$getCookie = () => 'fixture';
-            window.sample={active:'Node 01',version:'0.1.2',core:'26.11.9-udp64',status:'running',nodes:[{id:'one',name:'Node 01',group:'sub1'},{id:'two',name:'Test <b>1</b>',group:'sub1'}],
+            window.sample={active:'Node 01',version:'0.1.2',core:'26.12.22',status:'running',nodes:[{id:'one',name:'Node 01',group:'sub1'},{id:'two',name:'Test <b>1</b>',group:'sub1'}],
              groups:[{id:'sub1',name:'example.org',updated:1781002800,count:2}],customGeo:false,geo:{ip:'0b2d80b71c59',site:'b8c5706889a8',updated:1781003100},
              options:{selected:'one',mode:'global',local:'223.5.5.5',remote:'1.1.1.1',direct:'',proxy:'',fallback:'proxy',udp:true,dnsTCP:false,quic:true,ipv6:'block',failover:false,boot:true,delay:10,fetch:'auto',nodesEvery:0,geoEvery:0,hour:4,geositeURL:'',geoipURL:''}};
             window.$request=async (action,[cookie,obj,op,data])=>{
@@ -330,7 +330,7 @@ with sync_playwright() as pw:
                 if(delay===15000){window.refreshState=fn;return 0}
                 return interval(fn,delay,...args);
             };
-            window.sample={full:true,standby:'',active:'香港 01',version:'0.2.0',core:'26.11.9-udp64',status:'running',
+            window.sample={full:true,standby:'',active:'香港 01',version:'0.2.0',core:'26.12.22',status:'running',
              nodes:[{id:'one',name:'香港 01',group:'sub1'},{id:'two',name:'Test <b>1</b>',group:'sub1'},{id:'three',name:'日本 02',group:'manual',manual:true}],
              groups:[{id:'sub1',name:'example.org',updated:1781002800,count:2}],customGeo:false,geo:{ip:'0b2d80b71c59',site:'b8c5706889a8',updated:1781003100,ips:12,sites:1573,from:''},
              options:{selected:'one',mode:'split',local:'223.5.5.5',remote:'1.1.1.1',direct:'',proxy:'',fallback:'proxy',udp:true,dnsTCP:false,quic:false,ipv6:'block',failover:false,boot:true,delay:10,fetch:'auto',nodesEvery:0,geoEvery:0,hour:4,geositeURL:'',geoipURL:''}};
