@@ -355,7 +355,10 @@ function mount(host, request, language, readonly) {
    text('active',standby.name+' · '+t('inStandby'));
    text('standbyNote',t('standbyNote').replace('%s',state.active));
   }
-  show('standbyNote',!!standby);
+  // The node in use may have left the subscription, also while nobody was looking.
+  const gone=!standby&&running&&state.nodes.some(n=>n.snapshot&&n.id===o.selected);
+  if(gone)text('standbyNote',t('gone'));
+  show('standbyNote',!!standby||gone);
   if(state.full){
    const pick=state.nodes.find(n=>n.id===el('selected').value);
    show('pickRow',false);show('failoverRow',true);

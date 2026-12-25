@@ -161,6 +161,10 @@ func subscribed(t *testing.T, links ...string) (*fixture, *[]string) {
 	return f, &answer
 }
 
+func trojan(host, name string) string {
+	return "trojan://password@" + host + ":443?security=tls&sni=www.example.org#" + name
+}
+
 func TestFollow(t *testing.T) {
 	for name, c := range map[string]struct {
 		links []string
@@ -173,6 +177,10 @@ func TestFollow(t *testing.T) {
 		"two of one": {[]string{link("new.example.org", "HK"), link("old.example.org", "HK")}, true, "one.example.org"},
 		"gone":       {[]string{link("two.example.org", "JP")}, true, "one.example.org"},
 		"E750":       {[]string{link("new.example.org", "HK")}, false, "one.example.org"},
+		// A node with the same name but another protocol neither takes over nor is in the way.
+		"other protocol": {[]string{trojan("new.example.org", "HK"), link("two.example.org", "JP")}, true, "one.example.org"},
+		"other security": {[]string{strings.Replace(link("new.example.org", "HK"), "security=reality", "security=tls", 1)}, true, "one.example.org"},
+		"both protocols": {[]string{trojan("old.example.org", "HK"), link("new.example.org", "HK")}, true, "new.example.org"},
 		// The service would stop with it, and nobody is there to see that.
 		"refused": {[]string{link("new.example.org", "HK")}, true, "one.example.org"},
 	} {

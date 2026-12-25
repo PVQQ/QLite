@@ -205,7 +205,8 @@ func accepts(dir, assets string, cfg M) bool {
 }
 
 // follow moves the profile to the node that took the place of the one in use, which
-// is the only one with its name after an update of the subscription.
+// is the only one of its name and kind after an update of the subscription. Nothing
+// shows that another protocol works here, or TLS in place of REALITY. The user decides.
 func (s *State) follow(g Subscription) bool {
 	old, next := s.Profile.Node, engine.Node{}
 	if !engine.Full || !strings.HasPrefix(old.ID, g.ID+":") {
@@ -216,7 +217,7 @@ func (s *State) follow(g Subscription) bool {
 			s.Profile.Node.Name = n.Name
 			return false
 		}
-		if n.Name == old.Name {
+		if n.Name == old.Name && n.Kind == old.Kind && n.Security == old.Security {
 			if next.ID != "" {
 				return false
 			}

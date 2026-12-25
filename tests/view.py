@@ -524,6 +524,16 @@ with sync_playwright() as pw:
                 page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)
                 page.wait_for_function("(shown)=>document.getElementById('app').shadowRoot.getElementById('ipv6Status').textContent===shown",arg=shown)
             page.evaluate("sample.options.ipv6='block';sample.ipv6='block'")
+        # The node in use left the subscription. The page asks for another one while Q Lite runs.
+        remount="(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}"
+        page.evaluate("sample.nodes.push({id:'left',name:'日本 02',group:'snapshot',snapshot:true});sample.options.selected='left'")
+        for status in ['off','running']:
+            page.evaluate("(status)=>{sample.status=status}",status)
+            page.evaluate(remount,locale)
+            assert q('standbyNote').is_visible()==(status=='running'),status
+        assert '%s' not in q('standbyNote').text_content() and '日本 02' in q('active').text_content()
+        shot('gone')
+        page.evaluate("sample.nodes.pop();sample.options.selected='three'")
         # The router changed to a standby node.
         page.evaluate("sample.standby='one'")
         page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)
