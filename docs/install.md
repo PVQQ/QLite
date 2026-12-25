@@ -19,7 +19,9 @@ curl -fsSL https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh -o /tmp/
 
 ## Cudy TR3000
 
-芯片与 GL-MT3000 相同，使用 ARM64 安装包。需要先刷入 OpenWrt 24.10.3 或更新的版本，并带有 LuCI。Cudy 原厂固件不能安装。
+芯片与 GL-MT3000 相同，使用 ARM64 安装包。需要先刷入 OpenWrt，并带有 LuCI。Cudy 原厂固件不能安装。
+
+**固件版本。** 推荐官方 OpenWrt 24.10.3 或更新的版本，从这一版起才有 256 MB 版和 128 MB `ubootmod` 版的固件。安装脚本不检查版本号，只检查型号、架构、防火墙、内存和空间等条件，所以较旧的固件（如 ImmortalWrt 23.05）也可能装上，但不保证能正常使用。
 
 **闪存空间。** Q Lite 在这款机型上需要约 48 MiB。256 MB 版足够。128 MB 版的默认分区只有 64 MiB，放下系统后通常不够，需要改用 OpenWrt U-Boot 分区（型号带 `ubootmod`）。安装脚本会检查。
 
@@ -28,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh -o /tmp/
 | OpenWrt | 命令 |
 |---|---|
 | 25.12 及以后 | `apk update && apk add ip-full kmod-nft-tproxy` |
-| 24.10 | `opkg update && opkg install ip-full kmod-nft-tproxy` |
+| 24.10、23.05 | `opkg update && opkg install ip-full kmod-nft-tproxy` |
 
 不需要代理 UDP 时，也可以不安装，在 Q Lite 里关闭 UDP 接管。v0.4.0 缺少这些组件时只显示「防火墙启动失败」。
 
