@@ -17,6 +17,31 @@
 curl -fsSL https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh -o /tmp/qlite-install.sh && sh /tmp/qlite-install.sh --check
 ```
 
+## Cudy TR3000
+
+芯片与 GL-MT3000 相同，使用 ARM64 安装包。需要先刷入 OpenWrt 24.10.3 或更新的版本，并带有 LuCI。Cudy 原厂固件不能安装。
+
+**闪存空间。** Q Lite 在这款机型上需要约 48 MiB。256 MB 版足够。128 MB 版的默认分区只有 64 MiB，放下系统后通常不够，需要改用 OpenWrt U-Boot 分区（型号带 `ubootmod`）。安装脚本会检查。
+
+官方 OpenWrt 没有预装 UDP 接管所需的组件，请先安装：
+
+| OpenWrt | 命令 |
+|---|---|
+| 25.12 及以后 | `apk update && apk add ip-full kmod-nft-tproxy` |
+| 24.10 | `opkg update && opkg install ip-full kmod-nft-tproxy` |
+
+不需要代理 UDP 时，也可以不安装，在 Q Lite 里关闭 UDP 接管。v0.4.0 缺少这些组件时只显示「防火墙启动失败」。
+
+然后运行安装脚本。官方 OpenWrt 自带 `wget`，没有 `curl`：
+
+```sh
+wget -O /tmp/qlite-install.sh https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh && sh /tmp/qlite-install.sh
+```
+
+离线安装时，请使用 `main` 分支的 [install.sh](https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh) 和 `q-lite-arm64.tgz`。v0.4.0 发布页里的 `install.sh` 和 `.pyz` 还不认识这个型号。
+
+通过安装脚本装上 v0.4.0 后，网页里的 **检查更新** 还不认识这个型号。升级到下一个版本时请重新运行安装命令，配置会保留。
+
 ## 功能档位
 
 安装时根据 `/proc/meminfo` 的 `MemTotal` 选择档位。安装后可用内存的波动不会改变档位。无法读取总量时默认使用 Lite。

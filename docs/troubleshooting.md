@@ -32,7 +32,7 @@ ubus -t 15 call q-lite state | jsonfilter -e '@.version'
 
 ## UDP 接管失败
 
-- 接管 UDP 需要固件带 TPROXY 模块。缺少时会显示提示，请安装 `iptables-mod-tproxy` 或 `kmod-nft-tproxy`，或关闭 UDP 接管。
+- 接管 UDP 需要 TPROXY 模块和完整的 `ip` 命令。缺少时会显示提示，请安装 `ip-full` 和 `kmod-nft-tproxy`（旧固件用 `iptables-mod-tproxy`），或关闭 UDP 接管。安装命令见 [Cudy TR3000](install.md#cudy-tr3000)。
 - 如果固件让网桥流量也经过 iptables，TPROXY 收不到 UDP。这时 Q Lite 不会启动，运行中才出现时会停止，并提示运行 `sysctl -w net.bridge.bridge-nf-call-iptables=0`。这项设置重启后会还原，要长期生效请写入 `/etc/sysctl.conf`。如果仍然提示，再运行 `echo 0 > /sys/class/net/br-lan/bridge/nf_call_iptables`。有些固件的硬件加速会用到它，改完请确认网速正常，或者改为关闭 UDP 接管。
 
 ## IPv6 没有按设置工作

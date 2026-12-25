@@ -57,6 +57,15 @@ for arch, model in (
     assert check(arch, model) == 'platform arm64', model
 assert check(a53, 'GL-MT3000', tools=('iptables',), ui='gl') == 'platform arm64'
 assert check(a53, 'GL-MT3000', tools=()) == 'Q ERROR nft' and check(a53, 'GL-MT3000', ui='') == 'Q ERROR luci'
+# Model and board name as in OpenWrt, for both sizes of flash and both flash layouts.
+for model, board in (('Cudy TR3000 v1', 'cudy,tr3000-v1'), ('Cudy TR3000 256MB v1', 'cudy,tr3000-256mb-v1'),
+                     ('Cudy TR3000 v1 (OpenWrt U-Boot layout)', 'cudy,tr3000-v1-ubootmod')):
+    assert check(a53, model, tools=('nft',), board=board) == 'platform arm64', model
+    assert check(a53, model, tools=('nft',), board=board, total=500000, profile=True) == 'tier full'
+    assert check('mipsel_24kc', model, board=board) == 'Q ERROR model'
+assert check(a53, 'Unknown', board='cudy,tr3000-v1') == 'platform arm64' and check(a53, 'Cudy TR3000 v1') == 'platform arm64'
+for model, board in (('Cudy TR30001', 'cudy,tr30001'), ('Cudy WR3000 v1', 'cudy,wr3000-v1'), ('TR3000', 'x'), ('Cudy GL-MT3000', 'cudy,gl-mt3000')):
+    assert check(a53, model, board=board) == 'Q ERROR model', model
 assert check('mips_24kc', 'GL.iNet GL-MT3000') == 'Q ERROR model' and check(a53, 'Other') == 'Q ERROR model'
 assert check('arm_cortex-a7', 'GL.iNet GL-MT3000') == 'Q ERROR model'
 

@@ -7,7 +7,7 @@ starting	Starting Xray…	正在启动 Xray…	正在啟動 Xray…
 config	Check the node and LAN address	请检查节点与局域网地址	請檢查節點與區域網路位址
 core	Xray stopped. Check the node and rules.	Xray 已退出，请检查节点和规则。	Xray 已結束，請檢查節點和規則。
 timeout	Startup timed out	启动超时	啟動逾時
-tproxy	This firmware has no TPROXY module. Install iptables-mod-tproxy or kmod-nft-tproxy, or turn off UDP proxy.	固件缺少 TPROXY 模块。请安装 iptables-mod-tproxy 或 kmod-nft-tproxy，或关闭 UDP 接管。	韌體缺少 TPROXY 模組。請安裝 iptables-mod-tproxy 或 kmod-nft-tproxy，或關閉 UDP 接管。
+tproxy	This firmware lacks what UDP proxy needs. Install ip-full and kmod-nft-tproxy (iptables-mod-tproxy on old firmware), or turn off UDP proxy.	固件缺少 UDP 接管所需的组件。请安装 ip-full 和 kmod-nft-tproxy（旧固件用 iptables-mod-tproxy），或关闭 UDP 接管。	韌體缺少 UDP 接管所需的元件。請安裝 ip-full 和 kmod-nft-tproxy（舊韌體用 iptables-mod-tproxy），或關閉 UDP 接管。
 bridge	Bridge filtering is on, so UDP cannot be proxied. Run sysctl -w net.bridge.bridge-nf-call-iptables=0 on the router and try again, or turn off UDP proxy.	路由器开启了网桥过滤，无法代理 UDP。请在路由器终端运行 sysctl -w net.bridge.bridge-nf-call-iptables=0 后重试，或关闭 UDP 接管。	路由器開啟了橋接過濾，無法代理 UDP。請在路由器終端機執行 sysctl -w net.bridge.bridge-nf-call-iptables=0 後重試，或關閉 UDP 接管。
 firewall	Firewall setup failed. Check UDP support and rule conflicts.	防火墙启动失败，请检查 UDP 支持或规则冲突。	防火牆啟動失敗，請檢查 UDP 支援或規則衝突。
 test	Test Google	检测 Google	測試 Google

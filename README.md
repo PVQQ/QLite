@@ -18,7 +18,7 @@ Lite 和 Full 均可[手动更新 GEO](docs/routing.md#geo-规则更新)。Full 
 
 安装脚本按固件架构自动选包，支持 ARM32、ARM64、MIPS 和 MIPSEL。其他 GL.iNet 机型也可先[检查兼容性](docs/install.md#检查兼容性)。
 
-| GL.iNet 型号 | 产品名 | 架构 | 安装包 |
+| 型号 | 产品名 | 架构 | 安装包 |
 |---|---|---|---|
 | GL-A1300 | Slate Plus | ARM32 | `q-lite-arm32.tgz` |
 | GL-AX1800 | Flint | ARM32 | `q-lite-arm32.tgz` |
@@ -34,6 +34,7 @@ Lite 和 Full 均可[手动更新 GEO](docs/routing.md#geo-规则更新)。Full 
 | GL-X2000 | Spitz Plus | ARM64 | `q-lite-arm64.tgz` |
 | GL-X3000 | Spitz AX | ARM64 | `q-lite-arm64.tgz` |
 | GL-XE3000 | Puli AX | ARM64 | `q-lite-arm64.tgz` |
+| [Cudy TR3000](docs/install.md#cudy-tr3000) | 需要 OpenWrt | ARM64 | `q-lite-arm64.tgz` |
 | GL-AR750S | Slate | MIPS | `q-lite-mips.tgz` |
 | GL-E750 | Mudi | MIPS | `q-lite-mips.tgz` |
 | GL-E750V2 | Mudi V2 | MIPS | `q-lite-mips.tgz` |
