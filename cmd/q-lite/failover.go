@@ -103,10 +103,11 @@ var reachable = func() bool {
 }
 
 // replaceOutbounds gives the running core another node. Connections that exist
-// already stay with the old one until they end.
+// already stay with the old one until they end, so its outbounds stay, too.
 var replaceOutbounds = func(p engine.Profile) error {
 	p.Settings.DNSTCP = text(runtimeDir+"/dns") != "udp"
-	b, err := json.Marshal(M{"outbounds": p.Outbounds()})
+	outbounds, targets := p.Replacement()
+	b, err := json.Marshal(M{"outbounds": outbounds})
 	path := runtimeDir + "/outbounds.json"
 	if err != nil || atomic(path, b) != nil {
 		return errDisk
@@ -115,10 +116,15 @@ var replaceOutbounds = func(p engine.Profile) error {
 	api := func(args ...string) error {
 		return exec.Command(bundle+"/xray", append([]string{"api", args[0], "--server=unix:" + runtimeDir + "/api"}, args[1:]...)...).Run()
 	}
-	if err := api("rmo", "proxy", "proxy-udp", "proxy-dns"); err != nil {
+	if err := api("ado", path); err != nil {
 		return err
 	}
-	return api("ado", path)
+	for balancer, target := range targets {
+		if err := api("bo", "-b", balancer, target); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // commit runs fn unless the settings changed or the service ended since s was read.

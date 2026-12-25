@@ -2,12 +2,11 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
-	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,19 +15,19 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 )
 
 const MaxBytes = 1 << 20
 
 var (
-	uuid     = regexp.MustCompile("(?i)^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
-	label    = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
-	ErrNodes = errors.New("nodes")
+	uuid  = regexp.MustCompile("(?i)^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
+	label = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+	// Names that only a router answers, and addresses that are written differently.
+	local    = regexp.MustCompile(`\.(lan|local|localdomain|localhost|home|internal|home\.arpa|x?[0-9a-f]*[0-9])$`)
 	ErrSize  = errors.New("size")
 	ErrURL   = errors.New("url")
 	ErrFetch = errors.New("fetch")
@@ -37,6 +36,7 @@ var (
 type Node struct {
 	ID, Name, Host, UUID, Key, SNI, ShortID, Fingerprint, Spider string
 	Port                                                         int
+	Extra
 }
 
 // clientHello replaces fingerprints that cannot be relied on for REALITY. The
@@ -62,125 +62,100 @@ func domain(s string) bool {
 	}
 	return true
 }
-func parse(line string) (n Node, ok bool) {
-	u, e := url.Parse(line)
-	if e != nil || u.Scheme != "vless" || u.User == nil || !uuid.MatchString(u.User.Username()) || (u.Path != "" && u.Path != "/") {
-		return
+
+// id stands for the connection parameters. Nodes that earlier versions know keep the
+// one they have, because it is what the settings refer to.
+func (n Node) id() string {
+	text := fmt.Sprintf("%s|%s|%d|%s|%s|%s|%s|%s", n.Host, n.UUID, n.Port, n.SNI, n.ShortID, n.Key, n.Fingerprint, n.Spider)
+	if !n.Classic() {
+		n.ID, n.Name = "", ""
+		b, _ := json.Marshal(n)
+		text = string(b)
 	}
-	if _, p := u.User.Password(); p {
-		return
-	}
-	q, e := url.ParseQuery(u.RawQuery)
-	if e != nil {
-		return
-	}
-	for _, v := range q {
-		if len(v) != 1 {
-			return
-		}
-	}
-	if q.Get("security") != "reality" || q.Get("flow") != "xtls-rprx-vision" {
-		return
-	}
-	switch q.Get("type") {
-	case "", "tcp", "raw":
-	default:
-		return
-	}
-	switch q.Get("encryption") {
-	case "", "none":
-	default:
-		return
-	}
-	switch q.Get("headerType") {
-	case "", "none":
-	default:
-		return
-	}
-	n.Host = strings.ToLower(u.Hostname())
-	if !domain(n.Host) && net.ParseIP(n.Host) == nil {
-		return
-	}
-	n.Port, e = strconv.Atoi(u.Port())
-	if e != nil || n.Port < 1 || n.Port > 65535 {
-		return
-	}
-	n.UUID = strings.ToLower(u.User.Username())
-	n.SNI = strings.ToLower(q.Get("sni"))
-	if n.SNI == "" {
-		n.SNI = strings.ToLower(q.Get("servername"))
-	}
-	if !domain(n.SNI) {
-		return
-	}
-	n.Key = strings.TrimRight(q.Get("pbk"), "=")
-	p, e := base64.RawURLEncoding.Strict().DecodeString(n.Key)
-	if e != nil || len(p) != 32 || bytes.Equal(p, make([]byte, 32)) {
-		return
-	}
-	n.ShortID = q.Get("sid")
-	if _, e = hex.DecodeString(n.ShortID); e != nil || len(n.ShortID) > 16 {
-		return
-	}
-	n.Fingerprint = strings.ToLower(q.Get("fp"))
-	switch n.Fingerprint {
-	case "":
-		n.Fingerprint = "chrome"
-	case "chrome", "safari", "firefox", "ios", "edge", "android", "random", "randomized", "qq", "360":
-	default:
-		return
-	}
-	n.Spider = q.Get("spx")
-	if n.Spider == "" {
-		n.Spider = "/"
-	}
-	if !strings.HasPrefix(n.Spider, "/") || len(n.Spider) > 512 || strings.IndexFunc(n.Spider, unicode.IsControl) >= 0 {
-		return
-	}
-	n.Name = strings.TrimSpace(u.Fragment)
-	if n.Name == "" || !utf8.ValidString(n.Name) || len(n.Name) > 192 || strings.IndexFunc(n.Name, unicode.IsControl) >= 0 || strings.Contains(n.Name, "://") || strings.Contains(n.Name, n.UUID) || strings.Contains(n.Name, n.Key) {
-		n.Name = fmt.Sprintf("VLESS · %d", n.Port)
-	}
-	n.ID = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%d|%s|%s|%s|%s|%s", n.Host, n.UUID, n.Port, n.SNI, n.ShortID, n.Key, n.Fingerprint, n.Spider))))[:24]
-	return n, true
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(text)))[:24]
 }
 
-func ParseNodes(body []byte) (nodes []Node, skipped int, err error) {
+// Skipped counts the links that were left out, for each reason.
+type Skipped map[string]int
+
+func (s Skipped) Total() (n int) {
+	for _, v := range s {
+		n += v
+	}
+	return n
+}
+
+// NoNodes says why there was nothing to import.
+type NoNodes struct{ Skipped }
+
+func (NoNodes) Error() string { return "nodes" }
+
+const groupLimit = 256
+
+// ParseNodes reads links, as they are or in Base64. There is space for as many nodes
+// as room says. Those from a subscription may not lead into the LAN.
+func ParseNodes(body []byte, subscription bool, room int) (nodes []Node, skipped Skipped, err error) {
+	skipped = Skipped{}
 	if len(body) > MaxBytes {
-		return nil, 0, ErrSize
+		return nil, skipped, ErrSize
 	}
 	data := strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff"))
 	if !strings.Contains(data, "://") {
 		encoded := strings.NewReplacer("-", "+", "_", "/", " ", "", "\t", "", "\r", "", "\n", "").Replace(data)
 		decoded, e := base64.RawStdEncoding.DecodeString(strings.TrimRight(encoded, "="))
 		if e != nil {
-			return nil, 0, ErrNodes
+			return nil, skipped, NoNodes{}
 		}
 		data = string(decoded)
 	}
 	seen := map[string]bool{}
+	classic := 0
 	for _, line := range strings.Split(data, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		if len(line) > 4096 {
-			skipped++
+			skipped[Invalid]++
 			continue
 		}
-		n, ok := parse(line)
-		if !ok || seen[n.ID] {
-			skipped++
+		n, why := parseLink(line)
+		if why == "" && seen[n.ID] {
+			why = Duplicate
+		}
+		if why == "" && subscription && !n.Classic() {
+			// A plain WebSocket would be a request that the link has made up.
+			if ip, e := netip.ParseAddr(n.Host); e == nil && !public(ip) || e != nil && local.MatchString(n.Host) {
+				why = Unsupported
+			}
+		}
+		if why != "" {
+			skipped[why]++
 			continue
 		}
-		if len(nodes) >= 256 {
-			return nil, 0, ErrSize
+		if n.Classic() {
+			if classic++; classic > groupLimit {
+				return nil, skipped, ErrSize
+			}
 		}
 		seen[n.ID] = true
 		nodes = append(nodes, n)
 	}
+	// Subscriptions that had space when only the classic nodes counted keep them all.
+	others := max(0, min(room, groupLimit)-classic)
+	nodes = slices.DeleteFunc(nodes, func(n Node) bool {
+		if n.Classic() {
+			return false
+		}
+		if others == 0 {
+			skipped[OverLimit]++
+			return true
+		}
+		others--
+		return false
+	})
 	if len(nodes) == 0 {
-		return nil, skipped, ErrNodes
+		return nil, skipped, NoNodes{skipped}
 	}
 	return
 }

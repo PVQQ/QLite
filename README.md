@@ -1,15 +1,24 @@
 # Q Lite
 
-适用于 GL.iNet 路由器的轻量代理客户端。支持 VLESS + REALITY + Vision、多订阅管理和 DNS 分流。
+适用于 GL.iNet 路由器的轻量代理客户端。支持 VLESS、Trojan、VMess、Shadowsocks 和 Hysteria2，多订阅管理和 DNS 分流。
 
-[下载 v0.4.0](https://github.com/PVQQ/QLite/releases/tag/v0.4.0) · [一键安装](#通过-ssh-一键安装) · [安装与卸载](docs/install.md) · [节点与订阅](docs/nodes.md) · [分流与 DNS](docs/routing.md) · [故障排查](docs/troubleshooting.md)
+装在路由器上，连上它的手机、电脑和电视就不用各自装代理软件。默认大陆网站直连，其他网站走你的节点。所有设置都在路由器后台完成，用手机也能操作。
+
+<p>
+<img src="docs/images/general.png" width="391" align="top" alt="常规页：运行状态、流量分流、当前节点和自动切换">
+<img src="docs/images/nodes.png" width="391" align="top" alt="节点页：节点列表、测试耗时和切换按钮">
+</p>
+
+截图是当前源码在 [Full 档](docs/install.md#功能档位)的 **常规** 和 **节点** 页，节点和地址都是示例。v0.4.0 只支持 VLESS + REALITY + Vision，设置也少一些。各项设置见[设置说明](#设置说明)。
+
+[下载 v0.4.0](https://github.com/PVQQ/QLite/releases/tag/v0.4.0) · [一键安装](#通过-ssh-一键安装) · [设置说明](#设置说明) · [安装与卸载](docs/install.md) · [节点与订阅](docs/nodes.md) · [分流与 DNS](docs/routing.md) · [故障排查](docs/troubleshooting.md)
 
 安装后可在版本号旁[检查更新并升级](docs/install.md#升级)。
 
 ## 核心与规则
 
 <!-- core-geo -->
-**Xray-core v26.11.9-udp64** 随 Q Lite 升级。当前源码使用 [MetaCubeX GEO 快照](rules/README.md)（2026-12-24 UTC）。
+**Xray-core v26.12.22** 随 Q Lite 升级。当前源码使用 [MetaCubeX GEO 快照](rules/README.md)（2026-12-24 UTC）。
 <!-- /core-geo -->
 
 Lite 和 Full 均可[手动更新 GEO](docs/routing.md#geo-规则更新)。Full 还可每天、每 3 天或每周自动更新，默认关闭。
@@ -57,5 +66,58 @@ curl -fsSL https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh -o /tmp/
 3. 选好节点，打开 **启用 Q Lite**，等状态变为「运行中」。
 
 v0.4.0 只接管局域网 IPv4，IPv6 可能直连。之后的版本默认禁止局域网 IPv6，也可以[改为分流或直连](docs/routing.md#ipv6)。请勿同时启用其他透明代理。
+
+## 设置说明
+
+标有 **Full** 的设置需要至少 192 MiB 内存，见[功能档位](docs/install.md#功能档位)。以下按当前源码说明，v0.4.0 还没有 IPv6 设置，例外规则里的 IP 段只能是 IPv4。
+
+**启用** 开关立即生效，其他设置改完要点 **应用**。换节点时，Full 可以直接点节点旁的 **使用**，Lite 选好后点 **应用**。
+
+### 常规
+
+| 设置 | 作用 |
+|---|---|
+| 启用 Q Lite | 打开后接管局域网流量，关闭后恢复直连 |
+| 流量分流 | **绕过大陆**：大陆网站直连，其余走节点，适合大多数人<br>**全局代理**：公网流量都走节点<br>**自定义**：只按自己的列表分流，列表以外的走代理还是直连由 **其他域名和 IP** 决定，默认走代理 |
+| 例外规则 | 指定哪些网站始终直连或始终走代理，全局代理模式下没有这一项。Lite 只在自定义模式提供，叫 **直连域名** 和 **代理域名**，只能填域名 |
+| 节点断线时自动切换 · **Full** | 当前节点连续 3 次不通时换到能用的节点，原节点恢复稳定后自动切回。默认关闭 |
+| 开机自动运行 | 路由器重启后自动启动，可以设置延迟秒数。默认关闭，不打开的话重启后不走代理 |
+
+### 例外规则和订阅
+
+<p>
+<img src="docs/images/rules.png" width="391" align="top" alt="例外规则：我的直连和我的代理">
+<img src="docs/images/subscription.png" width="391" align="top" alt="管理订阅：分组、名称和订阅地址">
+</p>
+
+- **例外规则**：每行一条，可以填域名、IP 段、`geosite:` 分类或 `geoip:` 分类。同时写进两个列表时，代理优先。
+- **添加订阅**：在 **节点** 页填入 HTTPS 订阅地址。导入后会显示跳过的节点数量和原因，见[支持的协议](docs/nodes.md#支持的协议)。
+- **单条链接**：在 **节点** 页的 **分组** 里选 **手动**，粘贴链接后点 **导入**。**手动添加** 用来逐项填写参数，只适用于 VLESS + REALITY + Vision。
+- **全部测试 · Full**：逐个节点访问 Google 并显示耗时，不影响正在使用的连接。
+
+### DNS 与 GEO
+
+<p>
+<img src="docs/images/network.png" width="391" align="top" alt="DNS、UDP、QUIC 和 IPv6 设置">
+<img src="docs/images/geo.png" width="391" align="top" alt="Geo 规则库和自动更新设置">
+</p>
+
+| 设置 | 作用 |
+|---|---|
+| 直连 DNS、代理 DNS | 分别解析直连网站和走代理的网站，一般不用改 |
+| 通过 TPROXY 接管 UDP | 让 UDP 也按规则分流。关闭后会拦截 QUIC（例外见下文），其他 UDP（DNS 除外）直连 |
+| 代理 DNS 只用 TCP | 平时不用打开，解析变慢时再试 |
+| 允许 QUIC | 建议关闭，浏览器会改用更省 CPU 的 TCP |
+| 局域网 IPv6 | 默认禁止，防止绕过代理。也可以[改为分流或直连](docs/routing.md#ipv6) |
+| Geo 规则库 | 判断哪些网站和 IP 属于大陆。点 **手动更新 GEO** 下载新规则，再点 **应用** 生效 |
+| 自定义规则文件 · **Full** | 换成自己的 Geosite 和 GeoIP 文件，一般不用填 |
+| 下载方式 | 更新订阅和规则时走代理还是直连，一般用自动 |
+| 自动更新 · **Full** | 定时更新订阅和规则，默认关闭 |
+
+QUIC 的例外：Full 在 **绕过大陆** 模式下，由内核直接转发的大陆 QUIC 始终放行，与 **接管 UDP** 和 **允许 QUIC** 的设置无关。固件没有 `nft`，或「我的代理」里有域名或 Geosite 分类时，没有这个例外。见[固件与分流](docs/routing.md#固件与分流)。
+
+### 诊断
+
+连不上时先在 **常规** 点 **检测 Google**，再到这里 **检测 DNS**、**查看日志**。日志不含地址、UUID 和浏览记录。常见问题见[故障排查](docs/troubleshooting.md)。
 
 [从源码构建](docs/build.md) · [第三方组件与许可](NOTICE)

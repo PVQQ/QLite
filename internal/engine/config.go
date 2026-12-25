@@ -4,7 +4,6 @@ import (
 	"errors"
 	"maps"
 	"net/netip"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -126,22 +125,6 @@ func (s Settings) ProxyDNS() string {
 	return "tcp"
 }
 
-// outbound connects to the node. The timeout is in milliseconds, 0 for none.
-func (n Node) outbound(tag, flow string, timeout int) M {
-	spider := n.Spider
-	if _, err := url.Parse(spider); err != nil {
-		// Xray crashes on it. The path hardly matters, it is only for visits to a
-		// server that turns out not to be the node.
-		spider = "/"
-	}
-	stream := M{"network": "tcp", "security": "reality", "realitySettings": M{"serverName": n.SNI, "fingerprint": clientHello(n.Fingerprint), "publicKey": n.Key, "shortId": n.ShortID, "spiderX": spider}}
-	if timeout > 0 {
-		stream["sockopt"] = M{"tcpUserTimeout": timeout}
-	}
-	return M{"protocol": "vless", "tag": tag, "streamSettings": stream,
-		"settings": M{"vnext": []M{{"address": n.Host, "port": n.Port, "users": []M{{"id": n.UUID, "encryption": "none", "flow": flow}}}}}}
-}
-
 // Outbounds returns every way to the node.
 //
 // A connection that dies silently, as when a mobile uplink changes address, stays
@@ -166,6 +149,44 @@ func (p Profile) Outbounds() []M {
 		proxies = append(proxies, n.outbound("proxy-dns", flow, 5000))
 	}
 	return proxies
+}
+
+// outboundOf names the outbound that stands for one of the tags in Outbounds, when
+// the core has been given another node for the n-th time.
+func outboundOf(tag string, n int) string { return tag + "@" + strconv.Itoa(n) }
+
+// Switchable changes a config so that the running core can go over to another node.
+// To remove an outbound would end the connections that use it. So the rules ask a
+// balancer instead, which can be told to take a newer outbound.
+func Switchable(c M) {
+	routing := c["routing"].(M)
+	var balancers []M
+	for _, out := range c["outbounds"].([]M) {
+		if tag := out["tag"].(string); strings.HasPrefix(tag, "proxy") {
+			out["tag"] = outboundOf(tag, 1)
+			balancers = append(balancers, M{"tag": tag, "selector": []string{tag + "@"}})
+		}
+	}
+	routing["balancers"] = balancers
+	for _, rule := range routing["rules"].([]M) {
+		if tag := rule["outboundTag"].(string); strings.HasPrefix(tag, "proxy") {
+			delete(rule, "outboundTag")
+			rule["balancerTag"] = tag
+		}
+	}
+}
+
+// Replacement returns the outbounds to add for another node, and for each balancer
+// the one that it has to take then.
+func (p Profile) Replacement() ([]M, map[string]string) {
+	outbounds, targets := p.Outbounds(), map[string]string{}
+	for _, out := range outbounds {
+		tag := out["tag"].(string)
+		// A core gets another node once at most. The next failure starts a new core.
+		out["tag"] = outboundOf(tag, 2)
+		targets[tag] = outboundOf(tag, 2)
+	}
+	return outbounds, targets
 }
 
 // ProbeConfig is for a second core that only tests nodes. Whatever connects to the
@@ -270,7 +291,12 @@ func Config(p Profile, lan string, servers Servers, relay string) (M, error) {
 			server = M{"address": "tcp://" + s.Remote, "tag": "foreign-dns", "finalQuery": true}
 		}
 		group := []M{server}
-		if to == "proxy" && s.ProxyDNS() == "udp" {
+		if to == "direct" {
+			// For 8 seconds, Xray lets every lookup of a name wait for the first one, also
+			// if its packet was lost. Only another server sends a new packet before that.
+			// Names without a record are looked up twice, because Xray counts them as failures.
+			group = []M{{"address": s.Local, "tag": "local-dns", "timeoutMs": 2000}, server}
+		} else if s.ProxyDNS() == "udp" {
 			// Xray opens a connection, and so a REALITY handshake, for each tcp://
 			// query. UDP queries share one. TCP covers a lost answer, but its cache is
 			// only read after the UDP timeout, so nodes without UDP DNS need TCP alone.

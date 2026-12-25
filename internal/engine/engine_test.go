@@ -21,17 +21,17 @@ func example() string {
 func TestSubscription(t *testing.T) {
 	raw := "vmess://ignored\r\n" + example() + "\n" + example()
 	for _, data := range []string{raw, base64.StdEncoding.EncodeToString([]byte(raw)), base64.RawURLEncoding.EncodeToString([]byte(raw))} {
-		nodes, skip, err := ParseNodes([]byte(data))
-		if err != nil || len(nodes) != 1 || skip != 2 || nodes[0].Name != "测试" || nodes[0].Fingerprint != "chrome" {
-			t.Fatalf("parse: %d %d %v", len(nodes), skip, err)
+		nodes, skip, err := ParseNodes([]byte(data), true, 256)
+		if err != nil || len(nodes) != 1 || skip[Invalid] != 1 || skip[Duplicate] != 1 || skip.Total() != 2 || nodes[0].Name != "测试" || nodes[0].Fingerprint != "chrome" {
+			t.Fatalf("parse: %d %v %v", len(nodes), skip, err)
 		}
 	}
-	for _, replace := range [][2]string{{"sid=abcd", "sid=a"}, {"tcp", "xhttp"}, {"flow=", "missing="}, {"reality", "tls"}, {"pbk=", "pk="}, {":443", ":99999"}, {"#", "&flow=other#"}, {"encryption=none", "encryption=other"}} {
-		if _, _, e := ParseNodes([]byte(strings.Replace(example(), replace[0], replace[1], 1))); e == nil {
+	for _, replace := range [][2]string{{"sid=abcd", "sid=a"}, {"tcp", "grpc"}, {"tcp", "xhttp"}, {"reality", "none"}, {"pbk=", "pk="}, {":443", ":99999"}, {"#", "&flow=other#"}, {"encryption=none", "encryption=other"}} {
+		if _, _, e := ParseNodes([]byte(strings.Replace(example(), replace[0], replace[1], 1)), true, 256); e == nil {
 			t.Fatal(replace)
 		}
 	}
-	if _, _, e := ParseNodes(make([]byte, MaxBytes+1)); e != ErrSize {
+	if _, _, e := ParseNodes(make([]byte, MaxBytes+1), true, 256); e != ErrSize {
 		t.Fatal("bound")
 	}
 	for _, s := range []string{"127.0.0.1", "169.254.169.254", "::1", "::ffff:192.168.8.1", "10.8.0.1", "100.64.0.20", "fd00::1"} {
@@ -102,7 +102,7 @@ func testModes(t *testing.T) {
 				t.Fatal(e)
 			}
 			b, _ := json.Marshal(cfg)
-			for name, wanted := range map[string]bool{"geosite:cn": mode == "split", "geoip:cn": mode == "split", "domain:one.example.org": mode == "custom" || (Full && mode == "split"), "xtls-rprx-vision-udp443": udp, "tproxy": udp, "local-dns": true, "foreign-dns": true, "tcp://1.1.1.1": true, "mux": false, "timeoutMs": udp} {
+			for name, wanted := range map[string]bool{"geosite:cn": mode == "split", "geoip:cn": mode == "split", "domain:one.example.org": mode == "custom" || (Full && mode == "split"), "xtls-rprx-vision-udp443": udp, "tproxy": udp, "local-dns": true, "foreign-dns": true, "tcp://1.1.1.1": true, "mux": false} {
 				if bytes.Contains(b, []byte(name)) != wanted {
 					t.Fatal(mode, name)
 				}
@@ -121,7 +121,7 @@ func testModes(t *testing.T) {
 	}
 	// Other UDP stays proxied. No resolver is left that could wait for UDP.
 	b, _ := json.Marshal(cfg)
-	for name, wanted := range map[string]bool{"timeoutMs": false, "\"tag\":\"check-dns\"": false, "tproxy": true, "proxy-udp": true, "proxy-dns": false, "tcp://1.1.1.1": true} {
+	for name, wanted := range map[string]bool{"\"tag\":\"check-dns\"": false, "tproxy": true, "proxy-udp": true, "proxy-dns": false, "tcp://1.1.1.1": true} {
 		if bytes.Contains(b, []byte(name)) != wanted {
 			t.Fatal("TCP only", name)
 		}
@@ -162,6 +162,15 @@ func testProxyDNSOrder(t *testing.T) {
 		servers := c["dns"].(M)["servers"].([]M)
 		pairs := 0
 		for i, v := range servers {
+			// A lost packet to the local resolver is sent once more, too.
+			if v["address"] == s.Local && v["finalQuery"] == nil {
+				next := servers[i+1]
+				if v["timeoutMs"] != 2000 || next["address"] != s.Local || next["finalQuery"] != true || next["timeoutMs"] != nil || len2(v["domains"]) != len2(next["domains"]) {
+					t.Fatal(mode, v, next)
+				}
+			} else if v["address"] == s.Local && (i == 0 || servers[i-1]["address"] != s.Local) {
+				t.Fatal("a single local resolver", mode, v)
+			}
 			if v["address"] != s.Remote {
 				continue
 			}
@@ -190,6 +199,64 @@ func testProxyDNSOrder(t *testing.T) {
 		if want := map[string]int{"custom": 2, "split": 1}[mode] + 2*extra; rules != want {
 			t.Fatal("domain routed twice", mode, rules)
 		}
+	}
+}
+
+// With failover, every rule that leads to a node asks a balancer, and nothing else changes.
+func TestSwitchable(t *testing.T) {
+	n, _ := parse(example())
+	for _, udp := range []bool{false, true} {
+		s := Defaults()
+		s.Selected, s.UDP, s.IPv6, s.Proxy = n.ID, udp, "proxy", "one.example.org"
+		p := Profile{Node: n, Settings: s}
+		build := func() M {
+			c, err := Config(p, "192.168.8.1", Servers{}, "/tmp/relay")
+			if err != nil {
+				t.Fatal(err)
+			}
+			AddIPv6(c, s, "br-lan")
+			return c
+		}
+		plain, c := build(), build()
+		Switchable(c)
+		tags, balancers := map[string]bool{}, map[string]string{}
+		for _, out := range c["outbounds"].([]M) {
+			tags[out["tag"].(string)] = true
+		}
+		for _, b := range c["routing"].(M)["balancers"].([]M) {
+			balancers[b["tag"].(string)] = b["selector"].([]string)[0]
+		}
+		rules := c["routing"].(M)["rules"].([]M)
+		for i, old := range plain["routing"].(M)["rules"].([]M) {
+			to := old["outboundTag"].(string)
+			if !strings.HasPrefix(to, "proxy") {
+				if rules[i]["outboundTag"] != to || !tags[to] {
+					t.Fatal(rules[i])
+				}
+				continue
+			}
+			if rules[i]["outboundTag"] != nil || rules[i]["balancerTag"] != to || !tags[balancers[to]+"1"] {
+				t.Fatal(udp, rules[i], balancers)
+			}
+		}
+		// Selectors are prefixes. None may match an outbound of another balancer.
+		for a, prefix := range balancers {
+			for tag := range tags {
+				if strings.HasPrefix(tag, prefix) != (tag == a+"@1") {
+					t.Fatal(a, tag)
+				}
+			}
+		}
+		added, targets := p.Replacement()
+		if len(added) != len(balancers) || len(targets) != len(balancers) || len(balancers) != map[bool]int{false: 1, true: 3}[udp] {
+			t.Fatal(udp, len(added), targets, balancers)
+		}
+		for _, out := range added {
+			if tag := out["tag"].(string); tags[tag] || targets[strings.TrimSuffix(tag, "@2")] != tag {
+				t.Fatal(tag, targets)
+			}
+		}
+		accept(t, c)
 	}
 }
 
@@ -333,7 +400,7 @@ func TestProbeConfig(t *testing.T) {
 		}
 		Outbounds []struct {
 			Tag      string
-			Settings struct{ Vnext []struct{ Address string } }
+			Settings struct{ Address string }
 		}
 		Routing struct {
 			Rules []struct {
@@ -348,7 +415,7 @@ func TestProbeConfig(t *testing.T) {
 	for i := range nodes {
 		tag, rule := strconv.Itoa(i), c.Routing.Rules[i]
 		if c.Inbounds[i].Tag != tag || c.Inbounds[i].Listen != dir+"/"+tag || c.Inbounds[i].Settings.Address != "www.google.com" || c.Outbounds[i].Tag != tag ||
-			c.Outbounds[i].Settings.Vnext[0].Address != nodes[i].Host || rule.InboundTag[0] != tag || rule.OutboundTag != tag {
+			c.Outbounds[i].Settings.Address != nodes[i].Host || rule.InboundTag[0] != tag || rule.OutboundTag != tag {
 			t.Fatal(i, string(b))
 		}
 	}

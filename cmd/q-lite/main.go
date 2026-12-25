@@ -89,12 +89,23 @@ func read() (s State, err error) {
 func text(path string) string { b, _ := os.ReadFile(path); return strings.TrimSpace(string(b)) }
 func summary(s State) M {
 	nodes, groups := []M{}, []M{}
+	// Most nodes are of the same kind, which the page need not repeat.
+	add := func(n engine.Node, m M) {
+		m["id"], m["name"] = n.ID, n.Name
+		if !n.Classic() {
+			m["protocol"] = n.Protocol()
+		}
+		if n.Slow() {
+			m["slow"] = true
+		}
+		nodes = append(nodes, m)
+	}
 	current := s.Profile.Node
 	found := false
 	for _, g := range s.Groups {
 		groups = append(groups, M{"id": g.ID, "name": g.Name, "count": len(g.Nodes), "updated": g.Updated})
 		for _, n := range g.Nodes {
-			nodes = append(nodes, M{"id": n.ID, "name": n.Name, "group": g.ID})
+			add(n, M{"group": g.ID})
 			if n.ID == current.ID {
 				found = true
 				current.Name = n.Name
@@ -102,14 +113,14 @@ func summary(s State) M {
 		}
 	}
 	for _, n := range s.Manual {
-		nodes = append(nodes, M{"id": n.ID, "name": n.Name, "group": "manual", "manual": true})
+		add(n, M{"group": "manual", "manual": true})
 		if n.ID == current.ID {
 			found = true
 			current.Name = n.Name
 		}
 	}
 	if current.ID != "" && !found {
-		nodes = append(nodes, M{"id": current.ID, "name": current.Name, "group": "snapshot", "snapshot": true})
+		add(current, M{"group": "snapshot", "snapshot": true})
 	}
 	v := text(runtimeDir + "/status")
 	if v == "" {
@@ -121,7 +132,7 @@ func summary(s State) M {
 		standby = n.ID
 		// It may have left the subscription meanwhile.
 		if saved, _ := s.node(n.ID); saved.ID == "" {
-			nodes = append(nodes, M{"id": n.ID, "name": n.Name, "group": "snapshot", "snapshot": true})
+			add(n, M{"group": "snapshot", "snapshot": true})
 		}
 	}
 	return M{
@@ -188,7 +199,7 @@ func change(req Request) (M, error) {
 		if n.ID == "" {
 			return nil, errNode
 		}
-		return M{"node": n, "manual": manual}, nil
+		return M{"node": n, "manual": manual, "protocol": n.Protocol(), "classic": n.Classic(), "slow": n.Slow()}, nil
 	case "subscription", "renameGroup", "deleteGroup":
 		return s.manageGroup(req)
 	case "saveNode":
@@ -393,7 +404,8 @@ func render(lan string, tcpDNS bool) error {
 	failover := engine.Full && s.Profile.Settings.Failover
 	if failover {
 		// For replaceOutbounds. Only root can open the socket.
-		c["api"] = M{"tag": "api", "listen": runtimeDir + "/api", "services": []string{"HandlerService"}}
+		engine.Switchable(c)
+		c["api"] = M{"tag": "api", "listen": runtimeDir + "/api", "services": []string{"HandlerService", "RoutingService"}}
 	}
 	capacity := configureUDP(c)
 	_ = atomic(runtimeDir+"/udp-capacity", []byte(fmt.Sprint(capacity)))
@@ -460,6 +472,9 @@ func main() {
 		reply = M{"error": e.Error()}
 		if bad, ok := e.(entryError); ok {
 			reply["value"] = bad.value
+		}
+		if none, ok := e.(engine.NoNodes); ok {
+			reply["skipped"] = none.Skipped
 		}
 	}
 	json.NewEncoder(os.Stdout).Encode(reply)

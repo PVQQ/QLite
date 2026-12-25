@@ -1,6 +1,6 @@
 # 构建与发布
 
-用 Python 3.12 和 Go 1.27.5 在源码目录构建。脚本下载固定版本的 Xray-core 源码，校验 SHA-256，将 `app/proxyman/inbound/worker.go` 中的 UDP 接收队列上限改为 64 KiB，再分别编译为 MIPS（大端软浮点）、MIPSEL（小端软浮点，`GOARCH=mipsle`）、ARM32（ARMv7，GOARM=7）和 ARM64 程序。编译结果须与源码中记录的校验值一致。用 `--platform mips`、`--platform mipsel`、`--platform arm32` 或 `--platform arm64` 可以只构建一个安装包。修改后的源文件和 MPL 许可随安装包提供。
+用 Python 3.12 和 Go 1.27.5 在源码目录构建。脚本下载固定版本的 Xray-core 源码，校验 SHA-256，再分别编译为 MIPS（大端软浮点）、MIPSEL（小端软浮点，`GOARCH=mipsle`）、ARM32（ARMv7，GOARM=7）和 ARM64 程序。编译结果须与源码中记录的校验值一致。用 `--platform mips`、`--platform mipsel`、`--platform arm32` 或 `--platform arm64` 可以只构建一个安装包。源码不作修改，MPL 许可随安装包提供。
 
 有本地源码压缩包时，用 `python3 scripts/build.py --xray-source /path/to/source.tar.gz`。源码版本和各平台的校验值见 [scripts/core.py](../scripts/core.py)。
 
@@ -13,6 +13,8 @@ python3 scripts/build.py
 
 安装 Playwright 和 Chromium 后，可以运行 `python3 tests/view.py`。测试读取构建好的 GL 管理页面，用模拟接口检查三种语言、英文回退、分组管理和应用反馈。
 
+改了页面后，运行 `python3 scripts/screenshots.py` 重新生成首页的截图。数据是写在脚本里的示例，不会用到真实节点。
+
 `tests/network6.py` 用网络命名空间搭出客户端、路由器、节点和外网，运行真实的服务脚本与 Xray，检查 IPv6 的各种设置和固件条件。它会写入系统目录，只能在可以随时丢弃的 Linux 虚拟机里以 root 运行，用法见文件开头。CI 会自动运行。
 
 ## 单独修复一键安装
@@ -21,7 +23,7 @@ python3 scripts/build.py
 
 ## 发布
 
-先在 `scripts/build.py` 的 `VERSIONS` 里更新要发布的平台，保留根目录安装脚本当前的下载地址。使用 `python3 scripts/build.py --release` 构建候选包。脚本先从 MetaCubeX 的 latest 同步三份规则，核对 GitHub 资产摘要和上游 SHA-256，检查下载期间版本是否变化，再更新首页的核心版本、规则日期和 [规则清单](../rules/README.md)。核心版本来自构建脚本，`-udp64` 表示 Q Lite 的 UDP 入站队列补丁。普通构建沿用仓库快照。
+先在 `scripts/build.py` 的 `VERSIONS` 里更新要发布的平台，保留根目录安装脚本当前的下载地址。使用 `python3 scripts/build.py --release` 构建候选包。脚本先从 MetaCubeX 的 latest 同步三份规则，核对 GitHub 资产摘要和上游 SHA-256，检查下载期间版本是否变化，再更新首页的核心版本、规则日期和 [规则清单](../rules/README.md)。核心版本来自构建脚本。普通构建沿用仓库快照。
 
 将更新后的 `README.md` 和 `rules/` 随版本改动一起提交。正式发布时，工作流用 `python3 scripts/sync_geo.py --check` 离线校验已提交的文件、摘要和文档，再核对安装包 SHA-256。上游滚动发布不影响已测试的候选包。候选构建可通过 `GH_TOKEN` 提高 GitHub API 限额，令牌仅用于读取 MetaCubeX 的发布元数据。
 

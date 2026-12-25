@@ -75,12 +75,16 @@ func (s *State) addNodes(ns []engine.Node) (int, error) {
 // Editing an imported node makes a local override. Subscription refreshes
 // never overwrite manual entries or an already running profile.
 func (s *State) saveNode(id string, fields engine.Node) (string, error) {
-	n, ok := engine.ManualNode(fields)
-	if !ok {
-		return "", errNode
-	}
 	old, manual := s.inspectNode(id)
 	if id != "" && old.ID == "" {
+		return "", errNode
+	}
+	n, ok := engine.ManualNode(fields)
+	if id != "" && !old.Classic() {
+		// The page has no form for the other protocols, only for their name.
+		n, ok = old.Renamed(fields.Name), true
+	}
+	if !ok {
 		return "", errNode
 	}
 	if other, isManual := s.node(n.ID); other.ID != "" && isManual && other.ID != id {

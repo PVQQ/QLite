@@ -182,6 +182,12 @@ function mount(host, request, language, readonly) {
   if(adding)el('source').focus();
   return saved&&!readonly&&!state.stateError?g.id:'';
  }
+ // How many links were left out, and why.
+ function skips(reasons,always){
+  const list=Object.entries(reasons||{}),total=list.reduce((sum,[,n])=>sum+n,0);
+  const why=list.map(([k,n])=>t('skip_'+k)+(list.length>1?' '+n:''));
+  return total||always?t('skipped')+' '+total+(total?' ('+why.join(', ')+')':''):'';
+ }
  // A test goes through the node to a real page. An open port alone proves little.
  function verdict(id){
   const ms=results.get(id);
@@ -211,6 +217,10 @@ function mount(host, request, language, readonly) {
    for(const n of nodes){
     const row=document.createElement('div'),name=document.createElement('span');
     row.className='node';name.textContent=n.name;row.append(name);
+    if(n.protocol||n.slow){
+     const kind=document.createElement('small');
+     kind.textContent=[n.protocol,n.slow&&t('slowTag')].filter(Boolean).join(' · ');name.append(kind);
+    }
     const button=(label,action,data)=>{
      const b=document.createElement('button');
      b.textContent=label;b.onclick=action;b.disabled=busy||readonly||state.stateError;
@@ -250,11 +260,13 @@ function mount(host, request, language, readonly) {
   if(disposed)return 'service';
   let ms=0,error='';
   try{const r=await call('try',{id});ms=r?.ms||0;error=r?r.error||'':'service'}catch(e){error='service'}
-  if(error)results.delete(id);else results.set(id,ms);
+  // The core may refuse a single node. That is no reason to stop testing the others.
+  const refused=error==='core';
+  if(error&&!refused)results.delete(id);else results.set(id,ms);
   if(disposed)return error;
   paintResult(id);
   if(error)message(t(error),true);
-  return error;
+  return refused?'':error;
  }
  async function testAll(){
   if(testing){testing=false;rows();return}
@@ -303,7 +315,8 @@ function mount(host, request, language, readonly) {
   if(k==='Fingerprint'){for(const fp of fingerprints)n.add(new Option(fp,fp));n.onchange=fingerprintHint}
   label.append(span,n);el('attrs').append(label);
  }
- function editor(node,manual){
+ // Only VLESS with REALITY and Vision has a form. For the rest, the name can change.
+ function editor(node,manual,info={}){
   switchTo('nodes');
   editing=node.ID||'';
   el('group').value=groupOf(editing)||'manual';
@@ -311,11 +324,19 @@ function mount(host, request, language, readonly) {
   show('library',false);show('editor',true);show('copyHint',!manual);
   show('delete',editing&&manual);
   text('saveNode',t(manual?'saveNode':'copyNode'));
+  const form=info.classic!==false;
+  text('protocol',info.protocol||'VLESS · REALITY · Vision');
+  show('nameOnly',!form);show('slowHint',!!info.slow);
   const fp=node.Fingerprint||'chrome',list=el('nFingerprint');
   list.textContent='';
   for(const name of new Set([...fingerprints,fp]))list.add(new Option(name,name));
-  for(const k of attrs)el('n'+k).value=node[k]||'';
+  for(const k of attrs){
+   const n=el('n'+k);
+   n.value=node[k]||'';n.readOnly=!form&&k!=='Name';
+   n.parentElement.hidden=!form&&!['Name','Host','Port'].includes(k)&&!(k==='SNI'&&node.SNI);
+  }
   list.value=fp;fingerprintHint();
+  if(!form)show('fpHint',false);
  }
  function overview(){
   const o=state.options,running=state.status==='running';
@@ -334,7 +355,10 @@ function mount(host, request, language, readonly) {
    text('active',standby.name+' · '+t('inStandby'));
    text('standbyNote',t('standbyNote').replace('%s',state.active));
   }
-  show('standbyNote',!!standby);
+  // The node in use may have left the subscription, also while nobody was looking.
+  const gone=!standby&&running&&state.nodes.some(n=>n.snapshot&&n.id===o.selected);
+  if(gone)text('standbyNote',t('gone'));
+  show('standbyNote',!!standby||gone);
   if(state.full){
    const pick=state.nodes.find(n=>n.id===el('selected').value);
    show('pickRow',false);show('failoverRow',true);
@@ -403,7 +427,7 @@ function mount(host, request, language, readonly) {
   }
   text('geoTimeLabel',t(next.customGeo?'updated':'installed'));
   text('geoTime',when(next.geo.updated));
-  if(action==='import')message(t('added')+' '+next.added+' · '+t('skipped')+' '+next.skipped+' · '+t(next.moved?'moved':next.nodes.some(n=>n.snapshot)?'gone':next.full?'pickNode':'pending'));
+  if(action==='import')message(t('added')+' '+next.added+' · '+skips(next.skipped,true)+' · '+t(next.moved?'moved':next.nodes.some(n=>n.snapshot)?'gone':next.full?'pickNode':'pending'));
   if(action==='renameGroup')message(t('renamed'));
   if(action==='deleteGroup')message(t('deleted'));
   if(action==='saveNode'){
@@ -527,14 +551,14 @@ function mount(host, request, language, readonly) {
    const next=await (read?request('state',{}):call(action,extra));
    if(disposed)return;
    if(!next)throw Error();
-   if(next.error){failed(next.error==='geo'?'geoError':next.error==='udp'?'udpError':next.error,next.value);return}
+   if(next.error){failed(next.error==='geo'?'geoError':next.error==='udp'?'udpError':next.error,next.value||skips(next.skipped));return}
    if(action==='dnsCheck'){
     notify('dnsMs',t('dnsOK')+' · '+next.ms+' ms\nwww.google.com → '+next.address+' · '+t('answers')+' '+next.count);return
    }
    if(action==='check'){
     notify('ms',t('googleOK')+' · HTTP '+next.http+' · '+next.tls+'\n'+t('elapsed')+' '+next.ms+' ms · '+t('googleHelp'));return
    }
-   if(action==='detail'){editor(next.node,next.manual);return}
+   if(action==='detail'){editor(next.node,next.manual,next);return}
    if(action==='report'){
     text('output',next.report);show('output',true);
     if(extra.download){
