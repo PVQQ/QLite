@@ -151,6 +151,10 @@ for options in ({'fail': 'j#TPROXY'}, {'tools': ('nft', 'ip')}):
     ordered(rules, 'q_lite clients iifname != "br-lan" return', 'q_lite clients meta l4proto != udp return', 'q_lite clients udp dport')
     assert '0x20000000' not in rules and 'lookup 19534' in rules
 run(tools=('nft', 'ip'), fail='tproxy#to', code=43)
+# The ip command of BusyBox refuses the number of the table.
+for tools in (('nft', 'ip'), ('nft', 'iptables', 'ip'), ('iptables', 'ip')):
+    run(tools=tools, fail='route#add', code=43)
+    run(tools=tools, fail='route#add', udp='false')
 assert 'tcp redirect to :19531' in run(tools=('nft', 'ip'), fail='tproxy#to', udp='false')
 
 # OpenWrt 21.02 has no nft. Xray then handles mainland traffic too.

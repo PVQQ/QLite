@@ -84,7 +84,7 @@ RTL8822CE 支持 5 GHz。评测列出的 R5C 速度是收 276 Mbps、发 156 Mbp
 | Radxa Zero 3W | 65×30 mm，处理器较好，但无线用 AIC8800，驱动不在主线 Linux 里 [15]。不考虑 |
 | UniFi Travel Router | 96×65×12.5 mm，89 g [16]，很薄。使用厂家自己的系统，没有查到可以安装 Q Lite 的办法 |
 | GL.iNet Mango | 约 40 g，只有 2.4 GHz [17]，处理器太弱 |
-| Cudy TR3000 | 118×80×27.5 mm，160 g [18]。芯片与 GL-MT3000 相同，官方 OpenWrt 已支持，256 MB 版从 24.10.3 起。适合作为下一个路由器型号 |
+| Cudy TR3000 | 118×80×27.5 mm，160 g [18]。芯片与 GL-MT3000 相同，官方 OpenWrt 已支持，256 MB 版从 24.10.3 起。Q Lite 已支持，见[安装说明](install.md#cudy-tr3000) |
 
 ## 到手后的检查
 
@@ -104,7 +104,7 @@ command -v nft iptables ip ubus jsonfilter
 . /etc/openwrt_release && echo "$DISTRIB_ARCH"
 ```
 
-第一条应为 `0` 或文件不存在。安装脚本会识别 GL.iNet 设备，检查固件架构、防火墙、管理接口和剩余空间。其他品牌的设备仍需单独适配。
+第一条应为 `0` 或文件不存在。安装脚本会识别 GL.iNet 设备和 Cudy TR3000，检查固件架构、防火墙、管理接口和剩余空间。其他品牌的设备仍需单独适配。
 
 ## 来源
 

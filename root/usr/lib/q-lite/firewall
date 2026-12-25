@@ -192,19 +192,20 @@ add rule ip q_lite clients drop
 NFT
 }
 if [ "$udp" = true ] && [ "$tproxy" = nft ]; then
-    # Exit code 43 tells the service that the firmware lacks TPROXY.
+    # Exit code 43 tells the service that the firmware lacks TPROXY, or that its ip
+    # command does not know the number of the table. The one of BusyBox ends at 1023.
     [ ! -s "$d/table" ] || exit 43
     if ip -4 rule show | grep -q '^109:' || [ -n "$(ip -4 route show table "$table" 2>/dev/null)" ]; then exit 1; fi
     touch "$d/udp-nft"
     echo "$dev" >"$d/udp"
-    ip -4 route add local 0.0.0.0/0 dev lo table "$table"
+    ip -4 route add local 0.0.0.0/0 dev lo table "$table" 2>/dev/null || exit 43
     ip -4 rule add pref 109 fwmark "$mark" lookup "$table"
     if [ -f "$d/cn" ] && nft_udp "add rule ip q_lite clients $direct return" 2>/dev/null; then echo udp >>"$d/cn"
     else nft_udp '' 2>/dev/null || exit 43; fi
 elif [ "$udp" = true ]; then
     if ipt -S "$chain" >/dev/null 2>&1 || ip -4 rule show | grep -q '^109:' || [ -n "$(ip -4 route show table "$table" 2>/dev/null)" ]; then exit 1; fi
     echo "$dev" >"$d/udp"
-    ip -4 route add local 0.0.0.0/0 dev lo table "$table"
+    ip -4 route add local 0.0.0.0/0 dev lo table "$table" 2>/dev/null || exit 43
     ip -4 rule add pref 109 fwmark "$mark" lookup "$table"
     ipt -N "$chain"
     # Optional: nft marks mainland UDP just before this chain runs, and clears the

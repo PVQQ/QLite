@@ -23,11 +23,18 @@ case "${DISTRIB_ARCH:-}" in
     aarch64_cortex-*|aarch64_generic) platform=arm64 ;;
     *) fail arch ;;
 esac
-# Accept GL.iNet model strings or device-tree IDs. Older firmware may
+# Accept GL.iNet model strings or device-tree IDs, and the Cudy TR3000. Older firmware may
 # report only the short model. Reject contradictory IDs for known boards.
 cat /tmp/sysinfo/model /tmp/sysinfo/board_name 2>/dev/null | awk -v arch="$DISTRIB_ARCH" -v platform="$platform" '
 {
     id = tolower($0)
+    if (sub(/^cudy[ ,]+/, "", id)) {
+        # The same chip as the GL-MT3000, on OpenWrt itself or a relative of it.
+        if (id !~ /^tr3000([- ].*)?$/) next
+        if (platform != "arm64") exit 1
+        found = 1
+        next
+    }
     vendor = sub(/^(gl[.]?inet[ ,]+|gl-inet[ ,]+|gl technologies,? +inc[.]?[ ,]+)/, "", id)
     if (sub(/^gl-/, "", id)) vendor = 1
     if (id ~ /^(e750|xe300|ar750s)(v2|[- ].*)?$/) {
