@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -143,6 +144,8 @@ func TestFailbackKeepsConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine.Switchable(cfg)
+	// The others have fixed ports, which another test may use at the same time.
+	cfg["inbounds"] = slices.DeleteFunc(cfg["inbounds"].([]M), func(in M) bool { return in["tag"] != "relay" })
 	cfg["api"] = M{"tag": "api", "listen": runtimeDir + "/api", "services": []string{"HandlerService", "RoutingService"}}
 	startCore(t, cfg, func() bool { return listens("unix", runtimeDir+"/relay")() && listens("unix", runtimeDir+"/api")() })
 

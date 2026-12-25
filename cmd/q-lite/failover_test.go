@@ -45,12 +45,13 @@ func failoverState(t *testing.T, count int) *fixture {
 	if save(s) != nil || atomic(runtimeDir+"/status", []byte("running")) != nil || atomic(runtimeDir+"/pid", []byte("77")) != nil {
 		t.Fatal("store")
 	}
-	full, oldTest, oldReach, oldLaunch, oldReplace, oldDNS := engine.Full, testNodes, reachable, relaunch, replaceOutbounds, answersDNS
+	full, oldTest, oldStarts, oldReach, oldLaunch, oldReplace, oldDNS := engine.Full, testNodes, starts, reachable, relaunch, replaceOutbounds, answersDNS
 	t.Cleanup(func() {
-		engine.Full, testNodes, reachable, relaunch, replaceOutbounds, answersDNS = full, oldTest, oldReach, oldLaunch, oldReplace, oldDNS
+		engine.Full, testNodes, starts, reachable, relaunch, replaceOutbounds, answersDNS = full, oldTest, oldStarts, oldReach, oldLaunch, oldReplace, oldDNS
 	})
 	answersDNS = func() bool { f.calls = append(f.calls, "dns"); return f.dns }
 	engine.Full = true
+	starts = func(n engine.Node) bool { return n.Name != f.bad }
 	testNodes = func(nodes []engine.Node) ([]int64, error) {
 		var names []string
 		ms := make([]int64, len(nodes))

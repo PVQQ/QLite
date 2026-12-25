@@ -184,7 +184,7 @@ func (s *State) importSource(req Request) (M, error) {
 		if existing != nil || strings.HasPrefix(source, "http://") {
 			return nil, engine.ErrURL
 		}
-		nodes, skipped, err := engine.ParseNodes([]byte(source))
+		nodes, skipped, err := engine.ParseNodes([]byte(source), false, maxNodes)
 		if err != nil {
 			return nil, err
 		}
@@ -197,7 +197,10 @@ func (s *State) importSource(req Request) (M, error) {
 			return nil, err
 		}
 		m := summary(*s)
-		m["focus"], m["group"], m["added"], m["skipped"] = s.Manual[before].ID, "manual", count, skipped+len(nodes)-count
+		if twice := len(nodes) - count; twice > 0 {
+			skipped[engine.Duplicate] += twice
+		}
+		m["focus"], m["group"], m["added"], m["skipped"] = s.Manual[before].ID, "manual", count, skipped
 		return m, nil
 	}
 	if req.Group == "manual" || strings.ContainsAny(source, "\r\n") {
@@ -253,17 +256,18 @@ func (s *State) importSource(req Request) (M, error) {
 
 // storeGroup saves what a subscription returned. On failure the caller must drop s,
 // which may then differ from what is saved. Moved is true if the chosen node changed.
-func (s *State) storeGroup(id string, data []byte) (moved bool, added, skipped int, err error) {
+func (s *State) storeGroup(id string, data []byte) (moved bool, added int, skipped engine.Skipped, err error) {
 	g := s.group(id)
 	if g == nil {
-		return false, 0, 0, errGroup
+		return false, 0, nil, errGroup
 	}
-	nodes, skipped, err := engine.ParseNodes(data)
+	room := maxNodes - (s.total() - len(g.Nodes))
+	nodes, skipped, err := engine.ParseNodes(data, true, room)
 	if err != nil {
-		return false, 0, 0, err
+		return false, 0, nil, err
 	}
-	if s.total()-len(g.Nodes)+len(nodes) > maxNodes {
-		return false, 0, 0, errLimit
+	if len(nodes) > room {
+		return false, 0, nil, errLimit
 	}
 	g.Nodes, g.Updated = nodes, time.Now().Unix()
 	g.scope()

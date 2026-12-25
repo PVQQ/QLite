@@ -21,17 +21,17 @@ func example() string {
 func TestSubscription(t *testing.T) {
 	raw := "vmess://ignored\r\n" + example() + "\n" + example()
 	for _, data := range []string{raw, base64.StdEncoding.EncodeToString([]byte(raw)), base64.RawURLEncoding.EncodeToString([]byte(raw))} {
-		nodes, skip, err := ParseNodes([]byte(data))
-		if err != nil || len(nodes) != 1 || skip != 2 || nodes[0].Name != "测试" || nodes[0].Fingerprint != "chrome" {
-			t.Fatalf("parse: %d %d %v", len(nodes), skip, err)
+		nodes, skip, err := ParseNodes([]byte(data), true, 256)
+		if err != nil || len(nodes) != 1 || skip[Invalid] != 1 || skip[Duplicate] != 1 || skip.Total() != 2 || nodes[0].Name != "测试" || nodes[0].Fingerprint != "chrome" {
+			t.Fatalf("parse: %d %v %v", len(nodes), skip, err)
 		}
 	}
-	for _, replace := range [][2]string{{"sid=abcd", "sid=a"}, {"tcp", "xhttp"}, {"flow=", "missing="}, {"reality", "tls"}, {"pbk=", "pk="}, {":443", ":99999"}, {"#", "&flow=other#"}, {"encryption=none", "encryption=other"}} {
-		if _, _, e := ParseNodes([]byte(strings.Replace(example(), replace[0], replace[1], 1))); e == nil {
+	for _, replace := range [][2]string{{"sid=abcd", "sid=a"}, {"tcp", "grpc"}, {"tcp", "xhttp"}, {"reality", "none"}, {"pbk=", "pk="}, {":443", ":99999"}, {"#", "&flow=other#"}, {"encryption=none", "encryption=other"}} {
+		if _, _, e := ParseNodes([]byte(strings.Replace(example(), replace[0], replace[1], 1)), true, 256); e == nil {
 			t.Fatal(replace)
 		}
 	}
-	if _, _, e := ParseNodes(make([]byte, MaxBytes+1)); e != ErrSize {
+	if _, _, e := ParseNodes(make([]byte, MaxBytes+1), true, 256); e != ErrSize {
 		t.Fatal("bound")
 	}
 	for _, s := range []string{"127.0.0.1", "169.254.169.254", "::1", "::ffff:192.168.8.1", "10.8.0.1", "100.64.0.20", "fd00::1"} {

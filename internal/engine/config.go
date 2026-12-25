@@ -4,7 +4,6 @@ import (
 	"errors"
 	"maps"
 	"net/netip"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -124,22 +123,6 @@ func (s Settings) ProxyDNS() string {
 		return "udp"
 	}
 	return "tcp"
-}
-
-// outbound connects to the node. The timeout is in milliseconds, 0 for none.
-func (n Node) outbound(tag, flow string, timeout int) M {
-	spider := n.Spider
-	if _, err := url.Parse(spider); err != nil {
-		// Xray crashes on it. The path hardly matters, it is only for visits to a
-		// server that turns out not to be the node.
-		spider = "/"
-	}
-	stream := M{"network": "tcp", "security": "reality", "realitySettings": M{"serverName": n.SNI, "fingerprint": clientHello(n.Fingerprint), "publicKey": n.Key, "shortId": n.ShortID, "spiderX": spider}}
-	if timeout > 0 {
-		stream["sockopt"] = M{"tcpUserTimeout": timeout}
-	}
-	return M{"protocol": "vless", "tag": tag, "streamSettings": stream,
-		"settings": M{"address": n.Host, "port": n.Port, "id": n.UUID, "encryption": "none", "flow": flow}}
 }
 
 // Outbounds returns every way to the node.

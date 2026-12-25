@@ -14,7 +14,16 @@ test	Test Google	检测 Google	測試 Google
 import	Import	导入	匯入
 refresh	Update subscription	更新订阅	更新訂閱
 source	Subscription URL	订阅地址	訂閱網址
-nodes	No compatible node. Use VLESS + REALITY + Vision over TCP.	没有兼容节点。请使用 TCP 上的 VLESS + REALITY + Vision。	沒有相容節點。請使用 TCP 上的 VLESS + REALITY + Vision。
+nodes	No compatible node. The documentation lists the supported protocols.	没有兼容的节点。支持的协议见文档。	沒有相容的節點。支援的通訊協定見文件。
+skip_slow	too slow for this router	在本机上太慢	在本機上太慢
+skip_insecure	insecure	不安全	不安全
+skip_unsupported	not supported	不支持	不支援
+skip_invalid	incomplete	格式有误	格式有誤
+skip_duplicate	duplicate	重复	重複
+skip_limit	no space left	超出数量上限	超出數量上限
+slowTag	slow	较慢	較慢
+slowHint	The encryption of this node takes much of this router's processor, so it can be slower than your line. VLESS with Vision is much faster here.	这个节点的加密很占本机处理器，速度可能跑不满线路。带 Vision 的 VLESS 在本机上快得多。	這個節點的加密很佔本機處理器，速度可能跑不滿線路。帶 Vision 的 VLESS 在本機上快得多。
+nameOnly	Q Lite can change only the name of this kind of node. To change more, import a new link.	这类节点只能修改名称。要改其他参数，请重新导入链接。	這類節點只能修改名稱。要改其他參數，請重新匯入連結。
 added	Imported	已导入	已匯入
 skipped	Skipped	已跳过	已略過
 select	Select a node	选择节点	選擇節點
@@ -138,7 +147,7 @@ groupLimit	Up to 16 subscriptions and 512 nodes in total.	最多 16 个订阅，
 rename	Rename	重命名	重新命名
 renamed	Group renamed.	分组已重命名。	群組已重新命名。
 deleted	Subscription deleted.	订阅已删除。	訂閱已刪除。
-link	VLESS link	VLESS 链接	VLESS 連結
+link	Node link	节点链接	節點連結
 importLink	Import link	导入链接	匯入連結
 testing	Testing…	检测中…	測試中…
 googleOK	Google reachable via the current node	当前节点可访问 Google	目前節點可存取 Google
@@ -148,7 +157,7 @@ answers	IPv4 answers	IPv4 记录数	IPv4 記錄數
 dnsHelp	Queries www.google.com through Q Lite’s DNS listener. Cached answers are possible.	通过 Q Lite 的 DNS 端口查询 www.google.com，结果可能来自缓存。	透過 Q Lite 的 DNS 連接埠查詢 www.google.com，結果可能來自快取。
 googleHelp	Includes the HTTPS handshake and response. This is not a ping.	耗时包含 HTTPS 握手和响应，与 ping 延迟不同。	耗時包含 HTTPS 交握與回應，與 ping 延遲不同。
 emptyGroup	No nodes yet	暂无节点	尚無節點
-noSub	Add an HTTPS subscription or switch to Manual to paste a VLESS link.	添加 HTTPS 订阅，或在手动组粘贴 VLESS 链接。	新增 HTTPS 訂閱，或在手動群組貼上 VLESS 連結。
+noSub	Add an HTTPS subscription or switch to Manual to paste a node link.	添加 HTTPS 订阅，或在手动组粘贴节点链接。	新增 HTTPS 訂閱，或在手動群組貼上節點連結。
 restoreURL	Could not load this subscription. Reopen the group to try again.	读取订阅失败，请重新选择分组。	讀取訂閱失敗，請重新選擇群組。
 nodeCount	Nodes in group	组内节点数	群組節點數
 change	Change	更换	更換

@@ -8,6 +8,8 @@
 
 有些订阅会放只显示文字的占位节点，地址写成公共 DNS 或知名网站。Q Lite 会跳过常见的公共 DNS，以及 Geosite 里归为境外的知名网站，不会因此让它们直连。
 
+使用 WebSocket、HTTPUpgrade 或 XHTTP 的节点可能经过 CDN，很多网站共用同一个地址，所以这些节点也不直连，REALITY 除外。
+
 **DNS 与 GEO** 页面显示规则来源、GeoIP 和 Geosite 文件各自的 SHA-256 前 12 位，以及安装或更新的时间。Lite 档使用精简 Geosite，Full 档使用完整版，两者都默认使用 Lite 版 GeoIP。请勿同时启用其他透明代理。
 
 ## DNS 与 QUIC

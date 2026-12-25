@@ -51,7 +51,8 @@ func (s State) servers(now time.Time) engine.Servers {
 	path := runtimeDir + "/servers.json"
 	raw, _ := os.ReadFile(path)
 	_ = json.Unmarshal(raw, &known)
-	nodes := append(s.all(), s.Profile.Node)
+	// Sites with the same address as a node would go around the proxy, too.
+	nodes := slices.DeleteFunc(append(s.all(), s.Profile.Node), engine.Node.Shared)
 	var names, missing []string
 	for _, n := range nodes {
 		if _, err := netip.ParseAddr(n.Host); err != nil && n.Host != "" && !slices.Contains(names, n.Host) {
@@ -182,14 +183,23 @@ func storeGeo(s *State, files map[string][]byte) error {
 
 // loads lets the core read rules of unknown origin before anything depends on them.
 var loads = func(dir string, o engine.Settings) bool {
-	b, err := json.Marshal(engine.RulesConfig(o))
+	return accepts(dir, dir, engine.RulesConfig(o))
+}
+
+// starts is false if the core refuses the node, whether or not it answers.
+var starts = func(n engine.Node) bool {
+	return accepts(runtimeDir, bundle, engine.ProbeConfig([]engine.Node{n}, runtimeDir))
+}
+
+func accepts(dir, assets string, cfg M) bool {
+	b, err := json.Marshal(cfg)
 	config, e := filepath.Abs(dir + "/test.json")
 	if err != nil || e != nil || atomic(config, b) != nil {
 		return false
 	}
 	defer os.Remove(config)
 	c := exec.Command(bundle+"/xray", "run", "-test", "-config", config)
-	c.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+dir)
+	c.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+assets)
 	endWithParent(c)
 	return c.Run() == nil
 }
@@ -214,6 +224,10 @@ func (s *State) follow(g Subscription) bool {
 		}
 	}
 	if next.ID == "" {
+		return false
+	}
+	if !starts(next) {
+		// The service would stop with it.
 		return false
 	}
 	s.Profile.Node, s.Profile.Settings.Selected = next, next.ID

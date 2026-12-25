@@ -5,10 +5,38 @@
 ## 添加与切换节点
 
 1. 刷新路由器后台，打开 **APPLICATIONS → Q Lite**，或在 LuCI 中打开 **服务 → Q Lite**。
-2. 在 **常规** 选好分流模式。点 **添加订阅**，粘贴 HTTPS 地址并导入。没有订阅可以点 **手动添加**，填写服务器、端口、UUID、SNI、公钥和 Short ID 等参数。要粘贴单条 VLESS 链接，打开 **节点**，选 **手动** 组。
+2. 在 **常规** 选好分流模式。点 **添加订阅**，粘贴 HTTPS 地址并导入。没有订阅可以点 **手动添加**，填写服务器、端口、UUID、SNI、公钥和 Short ID 等参数。手动填写只适用于 VLESS + REALITY + Vision。其他协议请粘贴链接：打开 **节点**，选 **手动** 组。
 3. 选好节点，打开 **启用 Q Lite**。初次加载规则需要一些时间。等状态变成「运行中」，看一下顶部的分组、当前节点、分流、DNS 和 UDP / QUIC 设置。
 
 「当前」标记指向正在使用的节点。Lite 档选好新节点后，点 **应用** 才切换。Full 档可以在节点列表中点 **使用** 立即切换。换节点、改分流或应用新规则可能中断已有连接。只调整开机自启或启动延时不会重启服务。关闭代理会保留开机自启的选择。
+
+## 支持的协议
+
+| 协议 | Lite | Full |
+|---|---|---|
+| VLESS + Vision，加密用 REALITY、TLS 或 VLESS Encryption 其中一种 | ✓ 最快 | ✓ 最快 |
+| Shadowsocks，ChaCha20（含 2022） | ✓ | ✓ |
+| VMess，VLESS Encryption 不带 Vision，都不加 TLS | ✓ | ✓ |
+| Shadowsocks，AES（含 2022） | — | ✓ |
+| Trojan，VMess + TLS，VLESS 不带 Vision 或叠加两层加密 | — | ✓ |
+
+VLESS、Trojan 和 VMess 可以用 TCP、WebSocket、HTTPUpgrade 或 XHTTP 传输。Vision 只能用 TCP，REALITY 只能用 TCP 或 XHTTP。
+
+**速度取决于加密方式。** Vision 让内核直接转发已经加密的 HTTPS，处理器几乎不参与。其他协议要由路由器逐字节加密。处理器有 AES 指令时（如 MT3000、BE3600），AES 很快。没有 AES 指令时，AES 的运算量约为 ChaCha20 的四倍，所以 Lite 会跳过这些节点，Full 会标上「较慢」。
+
+导入后会显示跳过的数量和原因：
+
+| 原因 | 说明 |
+|---|---|
+| 在本机上太慢 | Lite 不导入需要 AES 的节点 |
+| 不安全 | 链接要求跳过证书验证（`allowInsecure`、`insecure`），或没有加密。Xray 已取消这个选项。请让服务商换成有效证书，或在链接里加上证书指纹 |
+| 不支持 | Hysteria2、TUIC、AnyTLS、gRPC、mKCP、Shadowsocks 插件、ECH 等，以及订阅里指向局域网地址的节点。局域网里的服务器请在 **手动** 组添加 |
+| 格式有误 | 链接不完整，或参数写错 |
+| 重复 | 同一组里已有相同的节点 |
+| 超出数量上限 | 见下面的 [管理订阅](#管理订阅)。会保留排在前面的节点，VLESS + REALITY + Vision 优先 |
+
+- VMess 和 Shadowsocks 2022 要求路由器与服务器的时间一致。连不上时先检查路由器的时间。
+- 这些节点在 Q Lite 里只能改名。要改其他参数，请重新导入链接。
 
 ## 管理订阅
 

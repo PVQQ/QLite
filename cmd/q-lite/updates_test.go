@@ -48,6 +48,11 @@ func testServers(t *testing.T) {
 	for i, host := range []string{"1.1.1.1", "8.8.8.8", "127.0.0.1", "0.0.0.0", "192.168.8.1", s.Profile.Settings.Remote, s.Profile.Settings.Local, "www.google.com", "google.com", "www.youtube.com", "github.com"} {
 		s.Manual = append(s.Manual, node(strconv.Itoa(i), host, 443))
 	}
+	// Many sites share the address of a CDN. With REALITY, it is the server itself.
+	cdn, own := node("cdn", "cdn.airport.jp", 443), node("own", "203.0.113.6", 8443)
+	cdn.Extra = engine.Extra{Security: "tls", Flow: "none", Transport: "ws", Path: "/"}
+	own.Extra = engine.Extra{Flow: "none", Transport: "xhttp", Path: "/"}
+	s.Manual = append(s.Manual, cdn, own)
 	var guard sync.Mutex
 	var asked []string
 	old := lookupHost
@@ -69,7 +74,7 @@ func testServers(t *testing.T) {
 			t.Fatal(asked, got)
 		}
 	}
-	want := map[int][]string{8443: {"203.0.113.5", "198.51.100.1", "198.51.100.2"}, 443: {"198.51.100.9", "198.51.100.1", "198.51.100.2", "198.51.100.3"}}
+	want := map[int][]string{8443: {"203.0.113.5", "198.51.100.1", "198.51.100.2", "203.0.113.6"}, 443: {"198.51.100.9", "198.51.100.1", "198.51.100.2", "198.51.100.3"}}
 	check(now, "gone.airport.xyz node.example.org relay.airport.cn two.airport.jp", want)
 	// Once is enough while the service runs. Only a name that failed is asked for again.
 	answers["two.airport.jp"], answers["gone.airport.xyz"] = nil, []string{"198.51.100.4"}
@@ -168,10 +173,14 @@ func TestFollow(t *testing.T) {
 		"two of one": {[]string{link("new.example.org", "HK"), link("old.example.org", "HK")}, true, "one.example.org"},
 		"gone":       {[]string{link("two.example.org", "JP")}, true, "one.example.org"},
 		"E750":       {[]string{link("new.example.org", "HK")}, false, "one.example.org"},
+		// The service would stop with it, and nobody is there to see that.
+		"refused": {[]string{link("new.example.org", "HK")}, true, "one.example.org"},
 	} {
 		f, answer := subscribed(t, link("one.example.org", "HK"), link("two.example.org", "JP"))
 		engine.Full = c.full
-		*answer = c.links
+		if *answer = c.links; name == "refused" {
+			f.bad = "HK"
+		}
 		m, err := change(Request{Action: "import", Group: f.Groups[0].ID})
 		if err != nil {
 			t.Fatal(name, err)

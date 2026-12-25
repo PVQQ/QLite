@@ -42,11 +42,12 @@ with sync_playwright() as pw:
                 }
                 if(last.action==='import'){
                  if(last.source.endsWith('bad'))return {error:'fetch'};
+                 if(last.source.endsWith('slow'))return {error:'nodes',skipped:{slow:10,unsupported:1}};
                  if(!last.group){
                   sample.groups.push({id:'sub2',name:'example.org (2)',updated:1781002900,count:1});
                   sample.nodes.push({id:'three',name:'Node 01',group:'sub2'});
                  }
-                 return {...sample,group:last.group||'sub2',skipped:0,added:1}
+                 return {...sample,group:last.group||'sub2',skipped:{},added:1}
                 }
                 if(last.action==='saveNode'){sample.nodes.push({id:'local',name:last.node.Name,manual:true,group:'manual'});return {...sample,focus:'local'}}
                 if(last.action==='deleteNode')sample.nodes=sample.nodes.filter(n=>n.id!==last.id);
@@ -183,6 +184,12 @@ with sync_playwright() as pw:
         page.once('dialog',lambda dialog:dialog.accept())
         q('refresh').click()
         assert q('message').get_attribute('class')=='warn' and q('managed').input_value()=='three'
+        # It says why nothing could be imported.
+        q('source').fill('https://example.org/slow')
+        page.once('dialog',lambda dialog:dialog.accept())
+        q('refresh').click()
+        told=q('message').text_content()
+        assert ' 11 (' in told and ' 10, ' in told and ' 1)' in told and 'skip_' not in told,told
         q('group').select_option('sub1')
         assert q('source').input_value()=='https://example.org/token'
         q('group').select_option('sub2')
@@ -337,15 +344,16 @@ with sync_playwright() as pw:
             window.$request=async (action,[cookie,obj,op,data])=>{
                 const last=op==='action'?JSON.parse(data.payload):{action:'state'};
                 calls.push(last);
-                if(last.action==='try'){if(gate)await gate;return ms[last.id]===undefined?{error:'invalidNode'}:{ms:ms[last.id]}}
+                if(last.action==='try'){if(gate)await gate;return ms[last.id]==='core'?{error:'core'}:ms[last.id]===undefined?{error:'invalidNode'}:{ms:ms[last.id]}}
                 if(last.action==='subscription')return {source:'https://example.org/token'};
+                if(last.action==='detail'&&last.id==='four')return {node:{ID:last.id,Host:'node.example.org',Port:443,Name:'韩国 03',Fingerprint:'chrome',SNI:'example.org',Kind:'trojan',Security:'tls',UUID:'secret'},manual:true,protocol:'Trojan · TLS · WebSocket',classic:false,slow:true};
                 if(last.action==='detail')return {node:{ID:last.id,Host:'node.example.org',Port:443,Name:'日本 02',Fingerprint:'chrome'},manual:true};
                 if(last.action==='use'){sample.options={...sample.options,selected:last.id};sample.active=sample.nodes.find(n=>n.id===last.id).name;sample.standby='';return {...sample,restarting:sample.status==='running'}}
                 if(last.action==='apply'){
                  if(last.options.proxy.includes('bad'))return {error:'entry',value:'geosite:bad'};
                  sample.options=last.options;
                 }
-                if(last.action==='import'){sample.nodes.push({id:'old',name:'旧节点',group:'snapshot',snapshot:true});return {...sample,group:last.group,added:2,skipped:0}}
+                if(last.action==='import'){sample.nodes.push({id:'four',name:'韩国 03',group:'manual',manual:true,protocol:'Trojan · TLS · WebSocket',slow:true},{id:'old',name:'旧节点',group:'snapshot',snapshot:true});return {...sample,group:last.group,added:2,skipped:{slow:3,insecure:1}}}
                 if(last.action==='geo')return {error:'geoEntry',value:'geosite:netflix'};
                 if(last.action==='saveNode'){sample.nodes.push({id:'new',name:last.node.Name,manual:true,group:'manual'});return {...sample,focus:'new'}}
                 if(last.action==='stop')sample.status='off';
@@ -415,6 +423,17 @@ with sync_playwright() as pw:
         assert cell('香港 01')=='182 ms' and cell('日本 02')=='95 ms' and 'ms' not in cell('Test <b>')
         assert 'danger' in row('Test <b>').locator('[data-try]').get_attribute('class')
         shot('tested')
+        # A node that the core refuses does not end the test of the others.
+        page.evaluate("()=>{calls.length=0;ms.two='core';ms.three=96}")
+        q('testAll').click()
+        page.wait_for_function("calls.filter(c=>c.action==='try').length===3")
+        page.wait_for_timeout(100)
+        assert cell('日本 02')=='96 ms' and 'danger' in row('Test <b>').locator('[data-try]').get_attribute('class') and 'Xray' in q('message').text_content()
+        page.evaluate("()=>{ms.two=0;ms.three=95}")
+        q('testAll').click()
+        page.wait_for_function("calls.filter(c=>c.action==='try').length===6")
+        page.wait_for_timeout(100)
+        assert cell('日本 02')=='95 ms' and not q('message').is_visible()
         # One after the other, and stopping keeps what is known.
         page.evaluate("()=>{calls.length=0;gate=new Promise(r=>window.open_gate=r)}")
         q('testAll').click()
@@ -535,7 +554,27 @@ with sync_playwright() as pw:
         q('quick').click()
         page.wait_for_timeout(150)
         assert page.evaluate("calls.find(c=>c.action==='import')")=={'action':'import','group':'sub1','source':'','name':''}
-        page.evaluate("calls.length=0;sample.nodes=sample.nodes.filter(n=>n.id!=='old')")
+        # Two reasons for the links that were left out.
+        told=q('message').text_content()
+        assert ' 4 (' in told and ' 3, ' in told and ' 1)' in told and 'skip_' not in told,told
+        # Other protocols name themselves, and say so when this router is slow with them.
+        kind='Trojan · TLS · WebSocket'
+        assert not row('日本 02').locator('small').count() and row('韩国 03').locator('small').text_content().startswith(kind+' · ')
+        shot('protocols')
+        row('韩国 03').locator('button').nth(2).click()
+        assert q('protocol').text_content()==kind and q('slowHint').is_visible() and q('nameOnly').is_visible() and not q('fpHint').is_visible()
+        assert q('nSNI').input_value()=='example.org' and not q('nUUID').is_visible() and not q('nKey').is_visible() and not q('nFingerprint').is_visible()
+        assert q('nHost').get_attribute('readonly') is not None and q('nName').is_editable()
+        shot('other-protocol')
+        q('back').click()
+        row('日本 02').locator('button').nth(2).click()
+        assert 'Vision' in q('protocol').text_content() and q('nUUID').is_editable() and q('nHost').is_editable() and not q('slowHint').is_visible() and not q('nameOnly').is_visible()
+        q('back').click()
+        page.evaluate("calls.length=0;sample.nodes=sample.nodes.filter(n=>n.id!=='old'&&n.id!=='four')")
+        q('group').select_option('sub1')
+        q('quick').click()
+        page.wait_for_timeout(150)
+        page.evaluate("calls.length=0;sample.nodes=sample.nodes.filter(n=>n.id!=='old'&&n.id!=='four')")
         assert page.locator('#rows h3 button').count()==1
         page.locator('#rows h3 button').click()
         page.wait_for_timeout(150)
