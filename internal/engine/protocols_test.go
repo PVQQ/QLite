@@ -65,6 +65,9 @@ var good = []struct {
 	{vless + "type=tcp&encryption=" + testEnc, "VLESS · Encryption", true},
 	{vmessLink(M{"port": 443, "aid": 0, "net": "ws", "type": "ws", "path": "/v", "host": "cdn.example.org", "tls": "tls", "sni": "example.org", "fp": "chrome"}), "VMess · TLS · WebSocket", false},
 	{vmessLink(M{"net": "xhttp", "type": "xhttp", "path": "/v", "tls": "tls", "mode": "auto", "extra": nil}), "VMess · TLS · XHTTP", false},
+	{"hysteria2://secret@edge.example.org:443?insecure=0&sni=example.org#x", "Hysteria2", false},
+	{"hy2://user:pa%20ss@edge.example.org:443,5000-6000/?obfs=salamander&obfs-password=cry_me_a_r1ver&pinSHA256=" + strings.ToUpper(testPin) + "&insecure=1#x", "Hysteria2", false},
+	{"hysteria2://secret@edge.example.org:443?insecure=0&mport=20000-30000", "Hysteria2", false},
 }
 
 func TestProtocols(t *testing.T) { onBoth(t, testProtocols) }
@@ -131,13 +134,13 @@ func TestSkipped(t *testing.T) {
 		// These would not notice somebody in the middle, or have no encryption.
 		{tls + "allowInsecure=1", Insecure}, {tls + "insecure=true", Insecure}, {vless + "type=tcp", Insecure}, {vless + "security=none&type=ws", Insecure},
 		{"trojan://secret@edge.example.org:443?allowInsecure=1", Insecure}, {"trojan://secret@edge.example.org:443?security=none", Insecure},
-		{ssLink("none:x"), Insecure}, {vmessLink(M{"tls": "tls", "allowInsecure": true}), Insecure},
+		{"hysteria2://secret@edge.example.org:443?insecure=1", Insecure}, {ssLink("none:x"), Insecure}, {vmessLink(M{"tls": "tls", "allowInsecure": true}), Insecure},
 		// Options that would be ignored silently.
 		{vless + "type=grpc" + reality, Unsupported}, {vless + "type=tcp&headerType=http" + reality, Unsupported}, {vless + "type=xhttp&flow=xtls-rprx-vision" + reality, Unsupported},
-		{vless + "flow=xtls-rprx-direct" + reality, Unsupported}, {tls + "ech=AAAA", Unsupported}, {tls + "vcn=example.org", Unsupported}, {tls + "fm=%7B%22tcp%22%3A%5B%5D%7D", Unsupported}, {"trojan://secret@edge.example.org:443?flow=xtls-rprx-vision", Unsupported}, {"trojan://secret@edge.example.org:443?fm=%7B%22a%22%3A1%7D", Unsupported},
+		{vless + "flow=xtls-rprx-direct" + reality, Unsupported}, {tls + "ech=AAAA", Unsupported}, {tls + "vcn=example.org", Unsupported}, {tls + "fm=%7B%22tcp%22%3A%5B%5D%7D", Unsupported}, {"trojan://secret@edge.example.org:443?flow=xtls-rprx-vision", Unsupported}, {"trojan://secret@edge.example.org:443?fm=%7B%22a%22%3A1%7D", Unsupported}, {"hysteria2://secret@edge.example.org:443?fm=%7B%22a%22%3A1%7D", Unsupported},
 		{"ss://" + base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:x")) + "@edge.example.org:8388/?plugin=obfs-local%3Bobfs%3Dhttp", Unsupported}, {ssLink("aes-256-cfb:x"), Unsupported}, {strings.Replace(ssLink("aes-128-gcm:x"), "#", "?type=ws&security=tls#", 1), Unsupported}, {strings.Replace(ssLink("aes-128-gcm:x"), "#", "?type=grpc#", 1), Unsupported}, {strings.Replace(ssLink("aes-128-gcm:x"), "#", "?fm=%7B%22tcp%22%3A1%7D#", 1), Unsupported}, {ssLink("2022-blake3-chacha20-poly1305:" + key32 + ":" + key32), Unsupported},
 		{vmessLink(M{"aid": "64"}), Unsupported}, {vmessLink(M{"vcn": "example.org", "tls": "tls"}), Unsupported}, {vmessLink(M{"fm": M{"tcp": 1}}), Unsupported}, {vmessLink(M{"net": "xhttp", "extra": M{"downloadSettings": M{"address": "x"}}}), Unsupported}, {vmessLink(M{"net": "xhttp", "headers": M{"a": "b"}}), Unsupported}, {vmessLink(M{"net": "xhttp", "extra": M{}, "downloadSettings": M{"address": "x"}}), Unsupported}, {vmessLink(M{"net": "xhttp", "extra": "null", "headers": M{"a": "b"}}), Unsupported}, {vmessLink(M{"net": "kcp"}), Unsupported}, {vmessLink(M{"type": "http"}), Unsupported},
-		{"tuic://x:y@edge.example.org:443", Unsupported}, {"hysteria2://secret@edge.example.org:443", Unsupported}, {"anytls://x@edge.example.org:443", Unsupported}, {"hysteria://edge.example.org:443?auth=x", Unsupported},
+		{"hysteria2://secret@edge.example.org:443?obfs=other", Unsupported}, {"tuic://x:y@edge.example.org:443", Unsupported}, {"anytls://x@edge.example.org:443", Unsupported}, {"hysteria://edge.example.org:443?auth=x", Unsupported},
 		// Settings that lead elsewhere.
 		{xhttp(`{"downloadSettings":{"address":"192.168.8.1"}}`), Unsupported}, {xhttp(`{"xmux":{"other":1}}`), Unsupported}, {xhttp(`{"headers":{"a":"b"}}`), Unsupported},
 		{xhttp(`{"xPaddingBytes":"many"}`), Invalid}, {xhttp(`{"noGRPCHeader":"yes"}`), Invalid}, {xhttp(`[]`), Invalid}, {vless + "type=xhttp&mode=other" + reality, Invalid},
@@ -146,6 +149,7 @@ func TestSkipped(t *testing.T) {
 		{tls + "sni=a%20b", Invalid}, {"trojan://@edge.example.org:443", Invalid}, {"trojan://secret@edge.example.org", Invalid},
 		{"ss://!!!@edge.example.org:1", Invalid}, {"ss://", Invalid}, {ssLink("2022-blake3-aes-128-gcm:short"), Invalid}, {ssLink("aes-128-gcm:"), Invalid},
 		{"vmess://e30=", Invalid}, {"vmess://", Invalid}, {vmessLink(M{"id": "x"}), Invalid}, {vmessLink(M{"port": 70000}), Invalid},
+		{"hysteria2://", Invalid}, {"hysteria2://s@a b", Invalid}, {"hysteria2://s@edge.example.org:443?mport=9-1", Invalid}, {"hysteria2://s@edge.example.org:443,99999", Invalid}, {"hysteria2://s@edge.example.org:443?mport=1-2-3", Invalid}, {"hysteria2://s@edge.example.org:443?obfs=salamander", Invalid},
 		{"nonsense", Invalid}, {"file:///etc/passwd", Invalid},
 	} {
 		if n, why := parseLink(c.link); why != c.why || n != (Node{}) {
@@ -210,6 +214,9 @@ func TestCoreAccepts(t *testing.T) {
 		return vless + "flow=xtls-rprx-vision&encryption=mlkem768x25519plus.native.0rtt." + padding + "." + testKey
 	}
 	big := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{255}, 1184))
+	hysteria := func(port, more string) string {
+		return "hysteria2://secret@edge.example.org:" + port + "?sni=example.org" + more
+	}
 	var nodes []Node
 	for _, c := range []struct{ link, why string }{
 		{vless + "type=ws" + reality, Unsupported}, {vless + "type=httpupgrade" + reality, Unsupported}, {"trojan://secret@edge.example.org:443?type=ws" + reality, Unsupported},
@@ -221,6 +228,8 @@ func TestCoreAccepts(t *testing.T) {
 		{xhttp(`{"headers":{},"downloadSettings":null,"xPaddingObfsMode":false,"xPaddingKey":"","noSSEHeader":true}`), ""}, {xhttp(`{"xPaddingObfsMode":true}`), Unsupported},
 		{encryption("0-0-0"), Invalid}, {encryption("100-99999-99999"), Invalid}, {encryption("100-35-35"), ""}, {encryption("100-111-1111.75-0-111.50-0-3333"), ""}, {encryption("100-60000-60000.1-1-1.100-6000-6000"), Invalid},
 		{encryption("100-35-35.1-1"), Invalid}, {vless + "encryption=mlkem768x25519plus.native.0rtt." + big, Invalid}, {vless + "encryption=mlkem768x25519plus.native.0rtt." + testKey + ".100-35-35", Invalid},
+		{hysteria("443", "&mport=00443,0005-006"), Invalid}, {hysteria("443", "&mport="+strings.Repeat("1-65535,", 31)+"1-65535"), Invalid}, {hysteria("443", "&mport=1-65535"), ""}, {hysteria("443", "&mport=5000:6000,7000"), ""},
+		{"hysteria2://edge.example.org?sni=example.org", ""}, {"hysteria2://secret@edge.example.org/?insecure=0", ""}, {"hysteria2://secret@203.0.113.9:443/?insecure=1&pinSHA256=" + testPin, ""}, {"hysteria2://secret@[2001:db8::1]", ""},
 		{vless + "security=tls&sni=203.0.113.9&allowInsecure=False", ""}, {vless + "type=ws&path=w%3Fed%3D2560&security=tls&sni=example.org", ""}, {vless + "type=xhttp&x_padding_bytes=100-1000" + reality, ""},
 		{vmessLink(M{"scy": "none"}), ""}, {vmessLink(M{"scy": "zero"}), ""}, {vmessLink(M{"net": "xhttp", "type": "packet-up", "xPaddingBytes": "100-200", "extra": M{}}), ""},
 	} {

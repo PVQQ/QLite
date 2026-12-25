@@ -13,7 +13,7 @@ import (
 // Extra is what a node has beyond VLESS with REALITY and Vision over TCP. All of it
 // is empty for those, so that their stored form and their ID stay as they always were.
 type Extra struct {
-	Kind       string `json:",omitempty"` // trojan, shadowsocks or vmess. Empty for VLESS.
+	Kind       string `json:",omitempty"` // trojan, shadowsocks, vmess or hysteria. Empty for VLESS.
 	Security   string `json:",omitempty"` // tls or none. Empty for REALITY.
 	Flow       string `json:",omitempty"` // none for VLESS without Vision
 	Encryption string `json:",omitempty"` // of VLESS itself
@@ -25,6 +25,8 @@ type Extra struct {
 	Options    string `json:",omitempty"` // more settings of xhttp, as JSON
 	ALPN       string `json:",omitempty"`
 	Pin        string `json:",omitempty"` // SHA-256 of the certificate
+	Obfs       string `json:",omitempty"` // password of the Salamander disguise of Hysteria
+	Ports      string `json:",omitempty"` // that Hysteria changes between
 }
 
 // Classic is true for the only kind of node that earlier versions know, and that the
@@ -70,10 +72,11 @@ func (n Node) Shared() bool { return n.Transport != "" && n.Security != "" }
 
 // Protocol describes the node in a few words, which are the same in all languages.
 func (n Node) Protocol() string {
-	words := []string{map[string]string{"": "VLESS", "trojan": "Trojan", "shadowsocks": "Shadowsocks", "vmess": "VMess"}[n.Kind]}
+	words := []string{map[string]string{"": "VLESS", "trojan": "Trojan", "shadowsocks": "Shadowsocks", "vmess": "VMess", "hysteria": "Hysteria2"}[n.Kind]}
 	switch {
 	case n.Kind == "shadowsocks":
 		words = append(words, n.Cipher)
+	case n.Kind == "hysteria":
 	case n.Security == "":
 		words = append(words, "REALITY")
 	case n.Security == "tls":
@@ -110,6 +113,8 @@ func (n Node) outbound(tag, flow string, timeout int) M {
 		settings["method"], settings["password"] = n.Cipher, n.UUID
 	case "vmess":
 		settings["id"], settings["security"] = n.UUID, "auto"
+	case "hysteria":
+		settings["version"] = 2
 	}
 	return M{"protocol": kind, "tag": tag, "settings": settings, "streamSettings": n.stream(timeout)}
 }
@@ -155,7 +160,9 @@ func (n Node) stream(timeout int) M {
 		}
 		stream["security"], stream["tlsSettings"] = "tls", tls
 	}
-	if timeout > 0 {
+	if n.Kind == "hysteria" {
+		n.hysteria(stream)
+	} else if timeout > 0 {
 		stream["sockopt"] = M{"tcpUserTimeout": timeout}
 	}
 	return stream

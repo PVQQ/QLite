@@ -42,7 +42,9 @@ func parseLink(line string) (n Node, why string) {
 		n, why = parseShadowsocks(rest)
 	case "vmess":
 		n, why = parseVMess(rest)
-	case "hysteria2", "hy2", "hysteria", "tuic", "anytls", "naive", "naive+https", "mieru", "mierus", "juicity", "ssr", "snell", "wireguard", "wg", "socks", "socks5", "http", "https":
+	case "hysteria2", "hy2":
+		n, why = parseHysteria(rest)
+	case "hysteria", "tuic", "anytls", "naive", "naive+https", "mieru", "mierus", "juicity", "ssr", "snell", "wireguard", "wg", "socks", "socks5", "http", "https":
 		return Node{}, Unsupported
 	default:
 		return Node{}, Invalid
@@ -68,7 +70,7 @@ func (n Node) label(name string) string {
 			return len(part) >= 6 && strings.Contains(lower, part)
 		})
 	}
-	if name == "" || !utf8.ValidString(name) || len(name) > 192 || strings.IndexFunc(name, unicode.IsControl) >= 0 || strings.Contains(name, "://") || leaks(n.UUID) || leaks(n.Key) {
+	if name == "" || !utf8.ValidString(name) || len(name) > 192 || strings.IndexFunc(name, unicode.IsControl) >= 0 || strings.Contains(name, "://") || leaks(n.UUID) || leaks(n.Key) || leaks(n.Obfs) {
 		kind, _, _ := strings.Cut(n.Protocol(), " ")
 		return fmt.Sprintf("%s · %d", kind, n.Port)
 	}
@@ -607,7 +609,7 @@ func (n *Node) security(q url.Values, fallback string) (why string) {
 		return Unsupported
 	}
 	insecure := strings.ToLower(first(q, "allowInsecure", "insecure", "allow_insecure"))
-	if n.Pin = strings.ToLower(strings.ReplaceAll(q.Get("pcs"), ":", "")); n.Pin != "" {
+	if n.Pin = strings.ToLower(strings.ReplaceAll(first(q, "pcs", "pinSHA256"), ":", "")); n.Pin != "" {
 		// More than one while the server changes its certificate.
 		for _, pin := range strings.Split(n.Pin, ",") {
 			if b, err := hex.DecodeString(pin); err != nil || len(b) != 32 {

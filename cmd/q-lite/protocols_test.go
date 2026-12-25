@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -84,6 +85,63 @@ func echoes(t *testing.T) int {
 		}
 	}()
 	return l.Addr().(*net.TCPAddr).Port
+}
+
+// hopping opens UDP ports that all lead to one server, as a firewall does for Hysteria.
+func hopping(t *testing.T, server string, count int) (ports []string) {
+	t.Helper()
+	var lock sync.Mutex
+	// Where each client last came in, and its way to the server.
+	type client struct {
+		up   net.Conn
+		via  net.PacketConn
+		from net.Addr
+	}
+	clients := map[string]*client{}
+	for range count {
+		l, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+		_, port, _ := net.SplitHostPort(l.LocalAddr().String())
+		ports = append(ports, port)
+		go func() {
+			for b := make([]byte, 2048); ; {
+				n, from, err := l.ReadFrom(b)
+				if err != nil {
+					return
+				}
+				lock.Lock()
+				c := clients[from.String()]
+				if c == nil {
+					up, err := net.Dial("udp", server)
+					if err != nil {
+						lock.Unlock()
+						return
+					}
+					c = &client{up: up, from: from}
+					clients[from.String()] = c
+					go func() {
+						for b := make([]byte, 2048); ; {
+							n, err := up.Read(b)
+							if err != nil {
+								return
+							}
+							lock.Lock()
+							via := c.via
+							lock.Unlock()
+							via.WriteTo(b[:n], from)
+						}
+					}()
+				}
+				c.via = l
+				lock.Unlock()
+				c.up.Write(b[:n])
+			}
+		}()
+	}
+	return ports
 }
 
 // The page has no form for these, so only the name may change.
@@ -182,6 +240,9 @@ func TestTraffic(t *testing.T) {
 	shadowsocks := func(method, password string) M {
 		return M{"protocol": "shadowsocks", "settings": M{"method": method, "password": password, "network": "tcp,udp"}}
 	}
+	hysteria := M{"protocol": "hysteria", "settings": M{"version": 2, "users": []M{{"auth": password}}}}
+	quic := merge(secure, M{"network": "hysteria", "hysteriaSettings": M{"version": 2}})
+	salamander := merge(quic, M{"finalmask": M{"udp": []M{{"type": "salamander", "settings": M{"password": "cry_me_a_r1ver"}}}}})
 	ws := M{"network": "ws", "wsSettings": M{"path": "/w"}}
 	upgrade := M{"network": "httpupgrade", "httpupgradeSettings": M{"path": "/u"}}
 	xhttp := M{"network": "xhttp", "xhttpSettings": M{"path": "/x"}}
@@ -201,6 +262,11 @@ func TestTraffic(t *testing.T) {
 		return func(port string) string {
 			b, _ := json.Marshal(merge(M{"v": "2", "ps": "x", "add": "127.0.0.1", "port": port, "id": user, "aid": "0", "net": "tcp", "type": "none"}, more))
 			return "vmess://" + base64.StdEncoding.EncodeToString(b)
+		}
+	}
+	hysteriaLink := func(query string) func(string) string {
+		return func(port string) string {
+			return "hysteria2://" + escaped + "@127.0.0.1:" + port + "/?sni=example.com&pinSHA256=" + pin + query
 		}
 	}
 	cases := []struct {
@@ -224,6 +290,12 @@ func TestTraffic(t *testing.T) {
 		{"Shadowsocks AES-256", shadowsocks("aes-256-gcm", password), nil, ssLink("aes-256-gcm", password)},
 		{"Shadowsocks 2022 AES-128", shadowsocks("2022-blake3-aes-128-gcm", key16), nil, ssLink("2022-blake3-aes-128-gcm", key16)},
 		{"Shadowsocks 2022 ChaCha20", shadowsocks("2022-blake3-chacha20-poly1305", key32), nil, ssLink("2022-blake3-chacha20-poly1305", key32)},
+		{"Hysteria2", hysteria, quic, hysteriaLink("")},
+		{"Hysteria2 obfs", hysteria, salamander, hysteriaLink("&obfs=salamander&obfs-password=cry_me_a_r1ver")},
+		{"Hysteria2 obfs, many ports", hysteria, salamander, func(port string) string {
+			ports := strings.Join(hopping(t, "127.0.0.1:"+port, 3), ",")
+			return hysteriaLink("&obfs=salamander&obfs-password=cry_me_a_r1ver&mport=" + ports)(port)
+		}},
 	}
 	target := echoes(t)
 	base := 20000 + os.Getpid()%100*100
@@ -258,6 +330,9 @@ func TestTraffic(t *testing.T) {
 	last := func(offset int) func() bool {
 		return func() bool {
 			for i := range cases {
+				if cases[i].inbound["protocol"] == "hysteria" && offset == 0 {
+					continue
+				}
 				if !listens("tcp", fmt.Sprintf("127.0.0.1:%d", base+offset+i))() {
 					return false
 				}

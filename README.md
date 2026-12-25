@@ -1,6 +1,6 @@
 # Q Lite
 
-适用于 GL.iNet 路由器的轻量代理客户端。支持 VLESS、Trojan、VMess 和 Shadowsocks，多订阅管理和 DNS 分流。
+适用于 GL.iNet 路由器的轻量代理客户端。支持 VLESS、Trojan、VMess、Shadowsocks 和 Hysteria2，多订阅管理和 DNS 分流。
 
 [下载 v0.4.0](https://github.com/PVQQ/QLite/releases/tag/v0.4.0) · [一键安装](#通过-ssh-一键安装) · [安装与卸载](docs/install.md) · [节点与订阅](docs/nodes.md) · [分流与 DNS](docs/routing.md) · [故障排查](docs/troubleshooting.md)
 

@@ -19,6 +19,7 @@
 | VMess，VLESS Encryption 不带 Vision，都不加 TLS | ✓ | ✓ |
 | Shadowsocks，AES（含 2022） | — | ✓ |
 | Trojan，VMess + TLS，VLESS 不带 Vision 或叠加两层加密 | — | ✓ |
+| Hysteria2，含 Salamander 混淆和端口跳跃 | — | ✓ |
 
 VLESS、Trojan 和 VMess 可以用 TCP、WebSocket、HTTPUpgrade 或 XHTTP 传输。Vision 只能用 TCP，REALITY 只能用 TCP 或 XHTTP。
 
@@ -30,7 +31,7 @@ VLESS、Trojan 和 VMess 可以用 TCP、WebSocket、HTTPUpgrade 或 XHTTP 传�
 |---|---|
 | 在本机上太慢 | Lite 不导入需要 AES 的节点 |
 | 不安全 | 链接要求跳过证书验证（`allowInsecure`、`insecure`），或没有加密。Xray 已取消这个选项。请让服务商换成有效证书，或在链接里加上证书指纹 |
-| 不支持 | Hysteria2、TUIC、AnyTLS、gRPC、mKCP、Shadowsocks 插件、ECH 等，以及订阅里指向局域网地址的节点。局域网里的服务器请在 **手动** 组添加 |
+| 不支持 | TUIC、AnyTLS、gRPC、mKCP、Shadowsocks 插件、ECH 等，以及订阅里指向局域网地址的节点。局域网里的服务器请在 **手动** 组添加 |
 | 格式有误 | 链接不完整，或参数写错 |
 | 重复 | 同一组里已有相同的节点 |
 | 超出数量上限 | 见下面的 [管理订阅](#管理订阅)。会保留排在前面的节点，VLESS + REALITY + Vision 优先 |
