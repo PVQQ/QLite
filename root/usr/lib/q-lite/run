@@ -255,7 +255,8 @@ relaunch() {
 # IPv6 needs this on any firmware. With nft, Lite does only that, and less often.
 step=1
 [ -n "$full" ] || [ -s table ] || [ -s table6 ] || [ -s udp6 ] || [ ! -f ipv6 ] || step=6
-if [ "$step" = 1 ] || [ -s lan6 ]; then
+# There can be rules without listeners, which lan6 stands for. With nft, table6 is empty.
+if [ "$step" = 1 ] || [ -f table6 ]; then
     # The signal only ends wait below. BusyBox would run a longer handler inside itself.
     trap : USR1
     # Do not outlive a service that was killed and could not clean up.

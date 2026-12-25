@@ -30,9 +30,11 @@ stubs = {
     exit
 fi
 [ "$1" = check ] || """ + log + """case "$1" in
-listen) [ -z "$NOSIX" ] || exit 1; echo "$2 $(cat number6 2>/dev/null)" >lan6;;
-up) [ ! -e taken6 ] || { rm taken6; exit 4; }; echo "$3" >ipv6;;
-down) rm -f lan6 ipv6 lost6;;
+listen) [ -z "$NOSIX" ] || exit 1; : >table6; echo "$2 $(cat number6 2>/dev/null)" >lan6;;
+up) [ ! -e taken6 ] || { rm taken6; exit 4; }
+    if [ "$3" = direct ]; then rm -f table6 lan6; else : >table6; fi
+    echo "$3" >ipv6;;
+down) rm -f table6 lan6 ipv6 lost6;;
 check) [ -e ipv6 ] && [ ! -e lost6 ];;
 ranges) [ ! -e stuck6 ] || { rm stuck6; exit 1; };;
 esac
@@ -141,7 +143,7 @@ def check(proc, state, events, case, wait, kill, during=None):
     assert proc.wait(10) == 0
     time.sleep(0.2)
     assert not shells(proc.pid), (case, 'background check still running')
-    assert not any((state / name).exists() for name in ('relay', 'servers.json', 'pid', 'lan', 'dns', 'config.json', 'cn.nft', 'standby', 'again', 'api', 'outbounds.json', 'cn6.nft', 'lan6', 'ipv6'))
+    assert not any((state / name).exists() for name in ('relay', 'servers.json', 'pid', 'lan', 'dns', 'config.json', 'cn.nft', 'standby', 'again', 'api', 'outbounds.json', 'cn6.nft', 'lan6', 'table6', 'ipv6'))
     return mode, [c for c in calls if 'down' not in c]
 
 
@@ -176,7 +178,7 @@ def run(dns, probe, up=0, six='', nosix='', lose='', full=True, iptables=False, 
         # BusyBox can prefer its own ip command over the one in PATH.
         assert script.startswith('#!/bin/sh\n')
         path.write_text(script.replace('#!/bin/sh\n', f'#!/bin/sh\nip() {{ {root}/bin/ip "$@"; }}\n', 1).replace('/usr/lib/q-lite', str(root / 'lib')).replace('/var/run/q-lite', str(state))
-                        .replace('-ge 60', '-ge 1' if updates else '-ge 60').replace('sleep 30', 'sleep 2').replace('/proc/sys/net/ipv4', str(root / 'net')).replace('/proc/meminfo', str(root / 'meminfo')))
+                        .replace('-ge 60', '-ge 1' if updates else '-ge 60').replace('sleep 30', 'sleep 2').replace('step=6', 'step=2').replace('/proc/sys/net/ipv4', str(root / 'net')).replace('/proc/meminfo', str(root / 'meminfo')))
         (root / 'net').mkdir()
         for name, value in usual.items():
             (root / 'net' / name).write_text(value)
@@ -254,6 +256,25 @@ for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []
             (root / 'state/lost6').touch()
             time.sleep(7)
         assert run('tcp', 0, six='proxy', during=lost)[1][-2:] == [listen, up6.format('proxy')]
+
+        # Lite with nft looks less often, but it does look wherever there are rules: with
+        # listeners, without them, and after a core that could not have them. Without
+        # rules it does not even run the check.
+        def background(root):
+            time.sleep(1)
+            return len(shells(int((root / 'state/pid').read_text()))) - 1
+
+        def lost_lite(root):
+            assert background(root) == 1
+            (root / 'state/lost6').touch()
+            time.sleep(13)
+
+        def no_check(root):
+            assert background(root) == 0
+        for case, back in (({}, [listen]), ({'nosix': '1'}, []), ({'before': touch('dead6')}, [])):
+            got = run('tcp', 0, six='block', full=False, during=lost_lite, **case)[1]
+            assert got[-1 - len(back):] == [*back, up6.format('block')] and got.count(up6.format('block')) == 2 and got.count(listen) == 1 + len(back), (case, got)
+        run('tcp', 0, six='direct', full=False, during=no_check)
 
         # Another LAN device in place of the first needs new listeners.
         def replaced(root):

@@ -228,6 +228,8 @@ def build():
         ns(where, f'ip addr add {four} dev {dev}; ip -6 addr add {six} dev {dev} nodad')
     for where, four, six in (('client', LAN4, LAN6), ('router', '203.0.113.1', '2001:db8:2::1'), ('node', '198.51.100.1', '2001:db8:7::1')):
         ns(where, f'ip route add default via {four}; ip -6 route add default via {six}')
+    # Linux leaves out some ICMP errors when many are due at once. We look for each.
+    ns('router', 'sysctl -qw net.ipv6.icmp.ratelimit=0')
     # Where bridge filtering is loaded already, a new network starts with it on.
     ns('router', 'cd /proc/sys/net/bridge && echo 0 >bridge-nf-call-ip6tables && echo 0 >bridge-nf-call-iptables', False)
     # The router does not translate, so a server sees who really asked.
@@ -352,6 +354,53 @@ WEB = {
 FOUR = {'four tcp': NODE4, 'four cn': CLIENT4, 'four udp': NODE4}
 
 
+def lite(service, none):
+    """Lite looks after the rules for IPv6 only, and less often than Full."""
+    (LIB / 'full').unlink()
+
+    def shells():
+        # The service itself, and its background check if there is one.
+        out = sh('ps -eo pgid=,args=').splitlines()
+        return sum(line.split()[0] == str(service.proc.pid) and line.endswith(f'{LIB}/run manual') for line in out)
+
+    def lose(title, want):
+        expect(f'Lite, {title}', ask(**WEB), want | FOUR)
+        assert shells() == 2, (title, 'no background check')
+        # A restart of the firewall clears the rules, and the page still says that they work.
+        ns('router', 'nft delete table ip6 q_lite')
+        expect('  the rules are gone', ask(**WEB), {'world tcp': CLIENT6, 'world udp': CLIENT6})
+        for _ in range(45):
+            time.sleep(1)
+            if 'q_lite' in ns('router', 'nft list tables ip6'):
+                break
+        time.sleep(2)
+        expect('  lost rules come back', ask(**WEB), want | FOUR)
+        assert service.status() == 'running'
+        service.stop()
+
+    assert service.start() == 'block' and (RUN / 'lan6').exists()
+    lose('block', none)
+    ns('router', 'sysctl -qw net.ipv6.conf.lo.disable_ipv6=1')
+    for mode in ('block', 'proxy'):
+        assert service.start(ipv6=mode) == 'block' and not (RUN / 'lan6').exists()
+        lose(f'{mode} without listeners', none)
+    ns('router', 'sysctl -qw net.ipv6.conf.lo.disable_ipv6=0')
+    # The core cannot have the listeners, so the service goes on without them.
+    core = LIB / 'xray'
+    core.rename(LIB / 'xray.real')
+    core.write_text(f'#!/bin/sh\n! grep -q "{OWN}" {RUN}/config.json || exit 1\nexec {LIB}/xray.real "$@"\n')
+    core.chmod(0o755)
+    assert service.start() == 'block' and not (RUN / 'lan6').exists()
+    lose('a core without IPv6', none)
+    (LIB / 'xray.real').replace(core)
+    # Nothing to look after, so no memory for it either.
+    assert service.start(ipv6='direct') == 'direct'
+    time.sleep(2)
+    assert shells() == 1
+    service.stop()
+    (LIB / 'full').touch()
+
+
 def main(control, xray):
     tmp = tempfile.mkdtemp()
     build()
@@ -464,6 +513,8 @@ def main(control, xray):
     expect('a server that got IPv6 later', ask(**WEB), whole | FOUR)
     service.stop()
 
+    lite(service, none)
+
     # TPROXY for ip6tables only, as on many routers.
     ns('router', 'nft flush ruleset; rmmod nft_tproxy', False)
     Path('/etc/modprobe.d/q-lite-test.conf').write_text('install nft_tproxy /bin/false\n')
@@ -484,11 +535,9 @@ def main(control, xray):
     # When the bridge runs the packets through ip6tables, no listener would get them.
     sh('modprobe br_netfilter', False)
     ns('router', 'sysctl -qw net.bridge.bridge-nf-call-ip6tables=0 net.bridge.bridge-nf-call-iptables=0')
-    # Linux sends few ICMP errors in a row, so ask for no more than these, and later.
     refused = {'router a': 'refused', 'router tcp': 'refused', 'link-local': 'refused', 'link-local tcp': 'refused', 'four': WORLD4}
 
     def no_dns():
-        time.sleep(7)
         expect('  DNS over IPv6 is refused', ask(**{k: dns[k] for k in refused}), refused)
     assert service.start(ipv6='proxy') == 'proxy'
     ns('router', 'sysctl -qw net.bridge.bridge-nf-call-ip6tables=1')
