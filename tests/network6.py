@@ -355,35 +355,41 @@ FOUR = {'four tcp': NODE4, 'four cn': CLIENT4, 'four udp': NODE4}
 
 
 def lite(service, none):
-    """Lite looks after the rules for IPv6 only, and less often than Full."""
+    """Lite with nft looks for lost rules less often than Full, but it does look."""
     (LIB / 'full').unlink()
 
-    def shells():
-        # The service itself, and its background check if there is one.
-        out = sh('ps -eo pgid=,args=').splitlines()
-        return sum(line.split()[0] == str(service.proc.pid) and line.endswith(f'{LIB}/run manual') for line in out)
+    def tables():
+        return sorted(line for line in ns('router', 'nft list tables').splitlines() if line.endswith(' q_lite'))
 
-    def lose(title, want):
+    def lose(title, want, command):
         expect(f'Lite, {title}', ask(**WEB), want | FOUR)
-        assert shells() == 2, (title, 'no background check')
-        # A restart of the firewall clears the rules, and the page still says that they work.
-        ns('router', 'nft delete table ip6 q_lite')
-        expect('  the rules are gone', ask(**WEB), {'world tcp': CLIENT6, 'world udp': CLIENT6})
+        before = tables()
+        # The page still says that everything works.
+        ns('router', command)
+        gone = {'world tcp': CLIENT6, 'world udp': CLIENT6}
+        if command == everything:
+            gone |= {'four tcp': CLIENT4, 'four udp': CLIENT4}
+        expect('  the rules are gone', ask(**WEB), gone)
         for _ in range(45):
             time.sleep(1)
-            if 'q_lite' in ns('router', 'nft list tables ip6'):
+            if tables() == before:
                 break
-        time.sleep(2)
+        time.sleep(3)
+        # The kernel forwards mainland traffic again, too: it still comes from the client.
         expect('  lost rules come back', ask(**WEB), want | FOUR)
         assert service.status() == 'running'
         service.stop()
 
+    # Stopping the firewall of OpenWrt clears everything, not only its own table.
+    everything, six = 'nft flush ruleset', 'nft delete table ip6 q_lite'
     assert service.start() == 'block' and (RUN / 'lan6').exists()
-    lose('block', none)
+    lose('block', none, everything)
+    assert service.start(ipv6='direct') == 'direct'
+    lose('direct', {'world tcp': CLIENT6, 'world udp': CLIENT6}, everything)
     ns('router', 'sysctl -qw net.ipv6.conf.lo.disable_ipv6=1')
     for mode in ('block', 'proxy'):
         assert service.start(ipv6=mode) == 'block' and not (RUN / 'lan6').exists()
-        lose(f'{mode} without listeners', none)
+        lose(f'{mode} without listeners', none, six)
     ns('router', 'sysctl -qw net.ipv6.conf.lo.disable_ipv6=0')
     # The core cannot have the listeners, so the service goes on without them.
     core = LIB / 'xray'
@@ -391,13 +397,8 @@ def lite(service, none):
     core.write_text(f'#!/bin/sh\n! grep -q "{OWN}" {RUN}/config.json || exit 1\nexec {LIB}/xray.real "$@"\n')
     core.chmod(0o755)
     assert service.start() == 'block' and not (RUN / 'lan6').exists()
-    lose('a core without IPv6', none)
+    lose('a core without IPv6', none, six)
     (LIB / 'xray.real').replace(core)
-    # Nothing to look after, so no memory for it either.
-    assert service.start(ipv6='direct') == 'direct'
-    time.sleep(2)
-    assert shells() == 1
-    service.stop()
     (LIB / 'full').touch()
 
 

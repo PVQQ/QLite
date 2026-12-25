@@ -258,23 +258,13 @@ for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []
         assert run('tcp', 0, six='proxy', during=lost)[1][-2:] == [listen, up6.format('proxy')]
 
         # Lite with nft looks less often, but it does look wherever there are rules: with
-        # listeners, without them, and after a core that could not have them. Without
-        # rules it does not even run the check.
-        def background(root):
-            time.sleep(1)
-            return len(shells(int((root / 'state/pid').read_text()))) - 1
-
+        # listeners, without them, and after a core that could not have them.
         def lost_lite(root):
-            assert background(root) == 1
             (root / 'state/lost6').touch()
-            time.sleep(13)
-
-        def no_check(root):
-            assert background(root) == 0
+            time.sleep(14)
         for case, back in (({}, [listen]), ({'nosix': '1'}, []), ({'before': touch('dead6')}, [])):
             got = run('tcp', 0, six='block', full=False, during=lost_lite, **case)[1]
             assert got[-1 - len(back):] == [*back, up6.format('block')] and got.count(up6.format('block')) == 2 and got.count(listen) == 1 + len(back), (case, got)
-        run('tcp', 0, six='direct', full=False, during=no_check)
 
         # Another LAN device in place of the first needs new listeners.
         def replaced(root):
@@ -318,7 +308,18 @@ for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []
     # Rules cleared by a firewall restart come back while the same core keeps running.
     assert run('udp', 1, lose='once', wait=7) == ('tcp-after-probe', [render, guard, 'xray', 'control probe', render + ' tcp', 'xray', up, guard, up])
     assert run('tcp', 0, lose='once', wait=7) == ('tcp', [render, guard, 'xray', up, guard, up])
-    assert run('tcp', 0, lose='once', wait=7, full=False) == ('tcp', [render, guard, 'xray', up])
+    # Lite with nft looks less often. It also needs the mainland ranges again, which the
+    # rules have used up.
+    def ranges(root):
+        (root / 'state/cn.nft').write_text('ranges\n')
+
+    def lost_ranges(root):
+        (root / 'state/cn.nft').unlink()
+        time.sleep(7)
+        assert not (root / 'state/cn.nft').exists()
+        time.sleep(7)
+        assert (root / 'state/cn.nft').read_text() == 'ranges\n'
+    assert run('tcp', 0, lose='once', full=False, before=ranges, during=lost_ranges) == ('tcp', [render, guard, 'xray', up, guard, up])
     # Rules that cannot be restored end the service, and the page says why.
     # Firewall recovery still runs on Lite with iptables, but no optional tasks.
     assert run('tcp', 0, lose='once', wait=7, full=False, iptables=True, updates=True, failover=True) == (
