@@ -131,7 +131,7 @@ func summary(s State) M {
 		"upgrade":    upgradeStatus(),
 		"version":    version, "core": coreVersion, "geo": geo, "customGeo": s.Geo != "",
 		"groups": groups, "nodes": nodes,
-		"options": s.Profile.Settings, "active": current.Name, "status": v,
+		"options": s.Profile.Settings, "active": current.Name, "status": v, "ipv6": ipv6State(),
 	}
 }
 
@@ -386,6 +386,10 @@ func render(lan string, tcpDNS bool) error {
 	if e != nil {
 		return e
 	}
+	// The service guards the listeners first. Without that, there must not be any.
+	if dev, _, _ := strings.Cut(text(runtimeDir+"/lan6"), " "); dev != "" {
+		engine.AddIPv6(c, s.Profile.Settings, dev)
+	}
 	failover := engine.Full && s.Profile.Settings.Failover
 	if failover {
 		// For replaceOutbounds. Only root can open the socket.
@@ -403,7 +407,7 @@ func render(lan string, tcpDNS bool) error {
 	asset := s.rules()
 	o := s.Profile.Settings
 	writeBypass(asset, o)
-	fmt.Printf("%s %t %s %d %s %t\n", asset, o.UDP, o.QUICRule(), o.Delay, o.ProxyDNS(), failover)
+	fmt.Printf("%s %t %s %d %s %t %s\n", asset, o.UDP, o.QUICRule(), o.Delay, o.ProxyDNS(), failover, o.IPv6)
 	return nil
 }
 func main() {
@@ -436,6 +440,16 @@ func main() {
 		if !answersDNS() {
 			os.Exit(1)
 		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "probe6" {
+		if !answersIPv6() {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "follow6" {
+		followIPv6()
 		return
 	}
 	if len(os.Args) != 2 {

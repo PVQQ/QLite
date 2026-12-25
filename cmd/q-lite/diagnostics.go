@@ -190,6 +190,11 @@ func report(s State) string {
 		bypass = "none"
 	}
 	fmt.Fprintf(&b, "firewall_marker=%t udp_marker=%t cn_bypass=%s\n", table == nil, udp == nil, bypass)
+	six := ipv6State()
+	if six == "" {
+		six = "none"
+	}
+	fmt.Fprintf(&b, "ipv6=%s ipv6_rules=%s\n", o.IPv6, six)
 	for _, name := range []string{"tcp_rmem", "tcp_wmem"} {
 		if f := strings.Fields(text("/proc/sys/net/ipv4/" + name)); len(f) == 3 {
 			if v, e := strconv.Atoi(f[2]); e == nil {
@@ -279,6 +284,12 @@ func testDNS() (dnsResult, error) {
 	return checkResolver(net.JoinHostPort(addr.String(), "19532"), "www.google.com.")
 }
 
+var dnsQuery = []byte("\x51\x4c\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03www\x06google\x03com\x00\x00\x01\x00\x01")
+
+func isReply(b []byte) bool {
+	return len(b) >= 12 && b[0] == dnsQuery[0] && b[1] == dnsQuery[1] && b[2]&0x80 != 0
+}
+
 // udpDNSAnswers reports whether any reply, whatever it says, comes back in time.
 func udpDNSAnswers(endpoint string, tries int, wait time.Duration) bool {
 	conn, err := net.Dial("udp4", endpoint)
@@ -286,14 +297,13 @@ func udpDNSAnswers(endpoint string, tries int, wait time.Duration) bool {
 		return false
 	}
 	defer conn.Close()
-	query := []byte("\x51\x4c\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03www\x06google\x03com\x00\x00\x01\x00\x01")
 	reply := make([]byte, 1500)
 	for range tries {
 		conn.SetDeadline(time.Now().Add(wait))
-		if _, err = conn.Write(query); err != nil {
+		if _, err = conn.Write(dnsQuery); err != nil {
 			continue
 		}
-		if n, err := conn.Read(reply); err == nil && n >= 12 && reply[0] == query[0] && reply[1] == query[1] && reply[2]&0x80 != 0 {
+		if n, err := conn.Read(reply); err == nil && isReply(reply[:n]) {
 			return true
 		}
 	}

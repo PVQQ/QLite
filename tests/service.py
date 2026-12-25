@@ -17,15 +17,31 @@ assert not re.search(r'\bread\b[^\n]*<"?/proc/sys', script)
 log = 'echo "${0##*/} $*" >>"$LOG"\n'
 stubs = {
     'bin/ubus': 'echo {}\n',
+    # The LAN is down while a file called nolan exists.
+    'bin/ip': '[ -e nolan ] || echo "    inet 127.0.0.1/8 scope global br-lan"\n',
     'bin/jsonfilter': 'case "$*" in *l3_device*) echo br-lan;; *) echo 127.0.0.1;; esac\n',
     # With LOSE=once, the rules are missing until they are set a second time, as after
     # a restart of fw3. With LOSE=always they cannot be set again.
     'lib/firewall': log.replace('echo', '[ "$1" = check ] || echo') + 'case "$1" in up) [ "$LOSE" != always ] || [ "$(grep -c "firewall up" "$LOG")" = 1 ] || exit 1; exit "$UP";; down) [ "$LOSE" != signal ] || ! grep -q "firewall up" "$LOG" || kill -USR1 "$PPID";; check) case "$LOSE" in once) [ "$(grep -c "firewall up" "$LOG")" -ge 2 ];; always) exit 1;; esac;; esac\n',
-    'lib/control': log + 'case "$1" in render) [ "${3-}" = tcp ] && DNS=tcp; echo "/rules true false 0 $DNS ${FAILOVER:-false}";; probe) exit "$PROBE";; esac\n',
+    # SIX is the setting for IPv6. Without it the rest of the calls stay out of the log.
+    # A file called no6 stands for a server without IPv6, and lost6 for lost rules.
+    'lib/firewall6': """if [ -z "$SIX" ]; then
+    case "$1" in listen) exit 1;; up) echo direct >ipv6;; down) rm -f ipv6;; esac
+    exit
+fi
+[ "$1" = check ] || """ + log + """case "$1" in
+listen) [ -z "$NOSIX" ] || exit 1; echo "$2 $(cat number6 2>/dev/null)" >lan6;;
+up) [ ! -e taken6 ] || { rm taken6; exit 4; }; echo "$3" >ipv6;;
+down) rm -f lan6 ipv6 lost6;;
+check) [ -e ipv6 ] && [ ! -e lost6 ];;
+ranges) [ ! -e stuck6 ] || { rm stuck6; exit 1; };;
+esac
+""",
+    'lib/control': log + 'case "$1" in render) [ "${3-}" = tcp ] && DNS=tcp; echo "/rules true false 0 $DNS ${FAILOVER:-false} ${SIX:-direct}";; probe) exit "$PROBE";; probe6) [ ! -e no6 ];; esac\n',
 }
 # Holds the real ports, so a core that is still running makes the next one fail.
 core = """#!/usr/bin/env python3
-import os, signal, socket
+import os, signal, socket, threading, time
 open(os.environ['LOG'], 'a').write('xray\\n')
 keep = []
 for kind, ports in ((socket.SOCK_STREAM, (19531, 19532, 19533)), (socket.SOCK_DGRAM, (19532, 19534))):
@@ -37,6 +53,20 @@ for kind, ports in ((socket.SOCK_STREAM, (19531, 19532, 19533)), (socket.SOCK_DG
         if kind == socket.SOCK_STREAM:
             s.listen()
         keep.append(s)
+def late():
+    time.sleep(1.5)
+    s = socket.socket(socket.AF_INET6)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+    s.bind(('::1', 19532))
+    open(os.environ['LOG'], 'a').write('xray six\\n')
+    s.listen()
+    keep.append(s)
+if os.path.exists('lan6'):
+    # The address of the listeners has gone.
+    if os.path.exists('dead6'):
+        raise SystemExit(1)
+    threading.Thread(target=late, daemon=True).start()
 signal.pause()
 """
 
@@ -61,6 +91,16 @@ def ports_free():
                             time.sleep(0.05)
                             continue
                         sys.exit(f'tests/service.py needs port {port}, which another process is using')
+
+
+def six_works():
+    try:
+        with socket.socket(socket.AF_INET6) as s:
+            s.bind(('::1', 0))
+        return True
+    except OSError:
+        print('no IPv6 here, so its part of tests/service.py was skipped')
+        return False
 
 
 def shells(group):
@@ -101,7 +141,7 @@ def check(proc, state, events, case, wait, kill, during=None):
     assert proc.wait(10) == 0
     time.sleep(0.2)
     assert not shells(proc.pid), (case, 'background check still running')
-    assert not any((state / name).exists() for name in ('relay', 'servers.json', 'pid', 'lan', 'dns', 'config.json', 'cn.nft', 'standby', 'again', 'api', 'outbounds.json'))
+    assert not any((state / name).exists() for name in ('relay', 'servers.json', 'pid', 'lan', 'dns', 'config.json', 'cn.nft', 'standby', 'again', 'api', 'outbounds.json', 'cn6.nft', 'lan6', 'ipv6'))
     return mode, [c for c in calls if 'down' not in c]
 
 
@@ -116,7 +156,7 @@ def wide(limit='16777216'):
     return {name: [*value.split()[:2], limit] for name, value in usual.items()}
 
 
-def run(dns, probe, up=0, lose='', full=True, iptables=False, wait=0, kill=False, failover=False, updates=False, memory=900000, before=None, during=None, after=None):
+def run(dns, probe, up=0, six='', nosix='', lose='', full=True, iptables=False, wait=0, kill=False, failover=False, updates=False, memory=900000, before=None, during=None, after=None):
     ports_free()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -133,7 +173,9 @@ def run(dns, probe, up=0, lose='', full=True, iptables=False, wait=0, kill=False
         if iptables:
             state.mkdir()
             (state / 'table').write_text('br-lan')
-        path.write_text(script.replace('/usr/lib/q-lite', str(root / 'lib')).replace('/var/run/q-lite', str(state))
+        # BusyBox can prefer its own ip command over the one in PATH.
+        assert script.startswith('#!/bin/sh\n')
+        path.write_text(script.replace('#!/bin/sh\n', f'#!/bin/sh\nip() {{ {root}/bin/ip "$@"; }}\n', 1).replace('/usr/lib/q-lite', str(root / 'lib')).replace('/var/run/q-lite', str(state))
                         .replace('-ge 60', '-ge 1' if updates else '-ge 60').replace('sleep 30', 'sleep 2').replace('/proc/sys/net/ipv4', str(root / 'net')).replace('/proc/meminfo', str(root / 'meminfo')))
         (root / 'net').mkdir()
         for name, value in usual.items():
@@ -142,7 +184,7 @@ def run(dns, probe, up=0, lose='', full=True, iptables=False, wait=0, kill=False
         if before:
             state.mkdir()
             before(root)
-        env = dict(os.environ, PATH=f'{root}/bin:{os.environ["PATH"]}', LOG=str(events), DNS=dns, PROBE=str(probe), UP=str(up), LOSE=lose, FAILOVER=str(failover).lower())
+        env = dict(os.environ, PATH=f'{root}/bin:{os.environ["PATH"]}', LOG=str(events), DNS=dns, PROBE=str(probe), UP=str(up), SIX=six, NOSIX=nosix, LOSE=lose, FAILOVER=str(failover).lower())
         proc = subprocess.Popen([*shell, str(path), 'manual'], env=env, stderr=subprocess.DEVNULL, start_new_session=True)
         try:
             got = check(proc, state, events, (dns, probe), wait, kill, during and (lambda: during(root)))
@@ -170,6 +212,88 @@ for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []
     for code, status in ((43, 'tproxy'), (44, 'bridge'), (1, 'firewall'), (3, 'firewall'), (4, 'firewall')):
         got, calls = run('tcp', 0, up=code)
         assert got == status and calls[-1].startswith('firewall down'), (code, got, calls)
+    # Another node: the core starts again while the rules stay.
+    def switch(times=1, signal_it=True, dns='udp'):
+        def during(root):
+            for _ in range(times):
+                (root / 'state/again').write_text('')
+                if signal_it:
+                    os.kill(int((root / 'state/pid').read_text()), signal.SIGUSR1)
+                before = (root / 'log').read_text().count('xray')
+                for _ in range(120):
+                    time.sleep(0.1)
+                    if (root / 'log').read_text().count('xray') > before and (root / 'state/status').read_text() == 'running\n':
+                        break
+                else:
+                    raise AssertionError((root / 'log').read_text())
+                assert not (root / 'state/again').exists() and (root / 'state/dns').read_text() == dns + '\n'
+        return during
+    # IPv6 is guarded before the config has listeners for it, and only then may the core
+    # start. The rules follow once the core listens and the node has been asked.
+    if six_works():
+        listen, up6 = 'firewall6 listen br-lan', 'firewall6 up br-lan {} true false'
+        assert run('tcp', 0, six='block') == ('tcp', [listen, render, guard, 'xray', 'xray six', up, up6.format('block')])
+        assert run('tcp', 0, six='proxy') == ('tcp', [listen, render, guard, 'xray', 'xray six', up, up6.format('proxy'), 'control probe6', 'firewall6 node true'])
+        # Without the guard there is nothing to ask, and the service runs all the same.
+        assert run('tcp', 0, six='proxy', nosix='1') == ('tcp', [listen, render, guard, 'xray', up, up6.format('proxy')])
+        # No name uses the proxy, so nobody needs the node.
+        assert run('off', 0, six='proxy')[1][-2:] == [up6.format('proxy'), 'firewall6 node true']
+
+        def touch(*names):
+            def before(root):
+                for name in names:
+                    (root / 'state' / name).touch()
+            return before
+        # A core that cannot have the listeners starts once more without them.
+        assert run('tcp', 0, six='proxy', before=touch('dead6')) == ('tcp', [listen, render, guard, 'xray', render, 'xray', up, up6.format('proxy')])
+        # If the rules could not be set, the background check does it, also on Lite.
+        for full in (True, False):
+            assert run('tcp', 0, six='block', full=full, before=touch('taken6'), wait=8)[1][-3:] == [up6.format('block'), listen, up6.format('block')], full
+
+        def lost(root):
+            (root / 'state/lost6').touch()
+            time.sleep(7)
+        assert run('tcp', 0, six='proxy', during=lost)[1][-2:] == [listen, up6.format('proxy')]
+
+        # Another LAN device in place of the first needs new listeners.
+        def replaced(root):
+            (root / 'state/number6').write_text('7')
+            lost(root)
+            time.sleep(9)
+        got = run('tcp', 0, six='proxy', during=replaced)[1]
+        assert got[-7:] == [render, 'firewall6 node false', 'firewall6 ranges', 'xray', 'xray six', 'control probe6', 'firewall6 node true'] and got.count('xray') == 2, got
+        # Without a LAN a new core could not start, so the old one stays until it is back.
+        def outage(root):
+            state, before = root / 'state', (root / 'log').read_text()
+            (state / 'nolan').touch()
+            (state / 'number6').write_text('7')
+            lost(root)
+            time.sleep(6)
+            assert (root / 'log').read_text() == before and (state / 'status').read_text() == 'running\n'
+            (state / 'again').touch()
+            time.sleep(8)
+            assert (root / 'log').read_text().split('\n').count('xray') == 1 and (state / 'status').read_text() == 'starting\n'
+            (state / 'nolan').unlink()
+            time.sleep(12)
+            assert (state / 'status').read_text() == 'running\n'
+        got = run('tcp', 0, six='proxy', during=outage)[1]
+        assert got.count('xray') == 2 and got.count(listen) == 2 and got[-1] == 'firewall6 node true', got
+        # A node that failed the first test gets another one later.
+        assert 'control follow6' in run('tcp', 0, six='node', updates=True, wait=7)[1]
+
+        # The next start of the core asks again. An old list that stays ends IPv6 for now.
+        def next6(**files):
+            def during(root):
+                for name in files:
+                    (root / 'state' / name).touch()
+                start = len((root / 'log').read_text().splitlines())
+                switch(dns='tcp')(root)
+                calls.extend((root / 'log').read_text().splitlines()[start:])
+            calls = []
+            run('tcp', 0, six='proxy', during=during)
+            return calls
+        assert next6(no6=1) == [render, 'firewall6 node false', 'firewall6 ranges', 'xray', 'xray six', 'control probe6', 'firewall6 node false']
+        assert next6(stuck6=1) == [render, 'firewall6 node false', 'firewall6 ranges', 'firewall6 down', render, up6.format('proxy'), 'xray']
     # Rules cleared by a firewall restart come back while the same core keeps running.
     assert run('udp', 1, lose='once', wait=7) == ('tcp-after-probe', [render, guard, 'xray', 'control probe', render + ' tcp', 'xray', up, guard, up])
     assert run('tcp', 0, lose='once', wait=7) == ('tcp', [render, guard, 'xray', up, guard, up])
@@ -203,22 +327,6 @@ for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []
     def larger(root):
         for name in usual:
             (root / 'net' / name).write_text(' '.join(wide('33554432')[name]) + '\n')
-    # Another node: the core starts again while the rules stay.
-    def switch(times=1, signal_it=True, dns='udp'):
-        def during(root):
-            for _ in range(times):
-                (root / 'state/again').write_text('')
-                if signal_it:
-                    os.kill(int((root / 'state/pid').read_text()), signal.SIGUSR1)
-                before = (root / 'log').read_text().count('xray')
-                for _ in range(120):
-                    time.sleep(0.1)
-                    if (root / 'log').read_text().count('xray') > before and (root / 'state/status').read_text() == 'running\n':
-                        break
-                else:
-                    raise AssertionError((root / 'log').read_text())
-                assert not (root / 'state/again').exists() and (root / 'state/dns').read_text() == dns + '\n'
-        return during
     again = [render, 'xray', 'control probe']
     assert run('udp', 0, during=switch(3)) == ('udp', [render, guard, 'xray', 'control probe', up] + 3 * again)
     assert run('udp', 1, during=switch(dns='tcp-after-probe'))[1][-5:] == [*again, render + ' tcp', 'xray']

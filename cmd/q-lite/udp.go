@@ -11,19 +11,20 @@ import (
 	"strings"
 )
 
-func configureUDP(c M) int {
+func configureUDP(c M) (capacity int) {
 	for _, in := range c["inbounds"].([]M) {
-		if in["tag"] != "udp" {
+		if in["tag"] != "udp" && in["tag"] != "udp6" {
 			continue
 		}
-		option, capacity := udpQueue()
+		option, n := udpQueue()
 		if option != nil {
 			sock := in["streamSettings"].(M)["sockopt"].(M)
-			sock["customSockopt"] = []M{option}
+			custom, _ := sock["customSockopt"].([]M)
+			sock["customSockopt"] = append(custom, option)
 		}
-		return capacity
+		capacity = n
 	}
-	return 0
+	return capacity
 }
 
 // /proc/net/udp ends in drops. Omit IPs, inode numbers and other sockets.

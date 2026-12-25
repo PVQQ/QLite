@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
 	"reflect"
 	"slices"
@@ -24,9 +25,12 @@ func TestParseList(t *testing.T) {
 		"geoip:telegram":                    {small: "geoip:telegram", list: list{ips: []string{"geoip:telegram"}}},
 		"0.0.0.0/0":                         {small: "0.0.0.0/0", list: list{ips: []string{"0.0.0.0/0"}}},
 		"ok.test https://example.org/a":     {full: "https://example.org/a", small: "https://example.org/a"},
-		"2001:db8::1":                       {full: "2001:db8::1", small: "2001:db8::1"},
+		"2001:DB8::1":                       {small: "2001:db8::1", list: list{ips: []string{"2001:db8::1"}}},
 		"::ffff:1.2.3.4":                    {full: "::ffff:1.2.3.4", small: "::ffff:1.2.3.4"},
-		"2001:db8::/32":                     {full: "2001:db8::/32", small: "2001:db8::/32"},
+		"2001:db8::1/32":                    {small: "2001:db8::1/32", list: list{ips: []string{"2001:db8::/32"}}},
+		"fe80::1%lan":                       {full: "fe80::1%lan", small: "fe80::1%lan"},
+		"::ffff:1.2.3.0/120":                {full: "::ffff:1.2.3.0/120", small: "::ffff:1.2.3.0/120"},
+		"2001:db8::/129":                    {full: "2001:db8::/129", small: "2001:db8::/129"},
 		"1.2.3.4/33":                        {full: "1.2.3.4/33", small: "1.2.3.4/33"},
 		"localhost":                         {full: "localhost", small: "localhost"},
 		"geosite:":                          {full: "geosite:", small: "geosite:"},
@@ -159,7 +163,7 @@ func TestKernelRanges(t *testing.T) {
 		{mode: "split", proxy: "a.test"},
 	} {
 		Full = c.full
-		got, err := (Settings{Mode: c.mode, Proxy: c.proxy, Direct: c.direct}).KernelRanges(file)
+		got, err := (Settings{Mode: c.mode, Proxy: c.proxy, Direct: c.direct}).KernelRanges(file, false)
 		if err != nil || (c.none && got != nil) || (!c.none && size(got) != size(all)-c.lost) {
 			t.Fatal(c, len(got), err)
 		}
@@ -197,6 +201,10 @@ func TestSubtract(t *testing.T) {
 	if got := subtract(top, top); got != nil {
 		t.Fatal(got)
 	}
+}
+
+func v4(n uint32) netip.Addr {
+	return netip.AddrFrom4([4]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)})
 }
 
 func number(a interface{ As4() [4]byte }) uint32 {

@@ -234,6 +234,8 @@ func (s State) comeBack(pid string, standby Standby) error {
 		// that out is part of every start.
 		if err == nil && (replaceOutbounds(s.Profile) != nil || (text(runtimeDir+"/dns") == "udp" && !answersDNS())) {
 			err = relaunch()
+		} else if err == nil {
+			followIPv6()
 		}
 		record("failback", err)
 		return err

@@ -52,10 +52,10 @@ func parseList(raw string) (l list, bad string) {
 
 func ipRange(v string) (string, bool) {
 	if a, err := netip.ParseAddr(v); err == nil {
-		return v, a.Is4()
+		return v, !a.Is4In6() && a.Zone() == ""
 	}
 	p, err := netip.ParsePrefix(v)
-	return p.Masked().String(), err == nil && p.Addr().Is4()
+	return p.Masked().String(), err == nil && !p.Addr().Is4In6()
 }
 
 // lists returns the lists that apply in the current mode. The one of the proxy
@@ -127,38 +127,30 @@ func categories(file []byte) map[string]bool {
 	return names
 }
 
-// KernelRanges returns the mainland ranges that the kernel may forward by itself in
-// split mode. The kernel sees addresses only, so it must keep off as soon as a
+// KernelRanges returns the mainland ranges, IPv4 or IPv6, that the kernel may forward
+// by itself in split mode. The kernel sees addresses only, so it must keep off as soon as a
 // domain is sent to the proxy, wherever that domain may be hosted.
-func (s Settings) KernelRanges(geoip []byte) ([]Range, error) {
+func (s Settings) KernelRanges(geoip []byte, six bool) ([]Range, error) {
 	proxy, _ := s.lists()
 	if s.Mode != "split" || len(proxy.domains) > 0 {
 		return nil, nil
 	}
-	ranges, err := Ranges(geoip, "cn")
+	list, err := ranges(geoip, "cn", six)
 	for _, v := range proxy.ips {
 		if err != nil {
 			break
 		}
 		var cut []Range
 		if name, ok := strings.CutPrefix(v, "geoip:"); ok {
-			cut, err = Ranges(geoip, name)
+			cut, err = ranges(geoip, name, six)
 		} else if p, e := netip.ParsePrefix(v); e == nil {
 			cut = []Range{{p.Addr(), last(p)}}
 		} else if a, e := netip.ParseAddr(v); e == nil {
 			cut = []Range{{a, a}}
 		}
-		ranges = subtract(ranges, cut)
+		list = subtract(list, cut)
 	}
-	return ranges, err
-}
-
-func last(p netip.Prefix) netip.Addr {
-	a := p.Addr().As4()
-	for i := p.Bits(); i < 32; i++ {
-		a[i/8] |= 0x80 >> (i % 8)
-	}
-	return netip.AddrFrom4(a)
+	return list, err
 }
 
 // subtract removes the ranges in cut. Both are sorted, and neither overlaps itself.

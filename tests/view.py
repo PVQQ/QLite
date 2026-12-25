@@ -22,7 +22,7 @@ with sync_playwright() as pw:
             window.$getCookie = () => 'fixture';
             window.sample={active:'Node 01',version:'0.1.2',core:'26.11.9-udp64',status:'running',nodes:[{id:'one',name:'Node 01',group:'sub1'},{id:'two',name:'Test <b>1</b>',group:'sub1'}],
              groups:[{id:'sub1',name:'example.org',updated:1781002800,count:2}],customGeo:false,geo:{ip:'0b2d80b71c59',site:'b8c5706889a8',updated:1781003100},
-             options:{selected:'one',mode:'global',local:'223.5.5.5',remote:'1.1.1.1',direct:'',proxy:'',fallback:'proxy',udp:true,dnsTCP:false,quic:true,failover:false,boot:true,delay:10,fetch:'auto',nodesEvery:0,geoEvery:0,hour:4,geositeURL:'',geoipURL:''}};
+             options:{selected:'one',mode:'global',local:'223.5.5.5',remote:'1.1.1.1',direct:'',proxy:'',fallback:'proxy',udp:true,dnsTCP:false,quic:true,ipv6:'block',failover:false,boot:true,delay:10,fetch:'auto',nodesEvery:0,geoEvery:0,hour:4,geositeURL:'',geoipURL:''}};
             window.$request=async (action,[cookie,obj,op,data])=>{
                 if(cookie!=='fixture'||obj!=='q-lite'||action!=='call') throw Error();
                 window.last=op==='action'?JSON.parse(data.payload):{};
@@ -135,10 +135,15 @@ with sync_playwright() as pw:
         assert q('quicHint').is_visible()
         q('quic').uncheck()
         assert not q('quicHint').is_visible()
+        hints={q('ipv6Hint').text_content()}
+        for value in ('direct','proxy'):
+            q('ipv6').select_option(value)
+            hints.add(q('ipv6Hint').text_content())
+        assert len(hints)==3 and all(hints)
         assert q('ipVer').text_content()=='0b2d80b71c59'
         check('network')
         q('apply').click()
-        assert page.evaluate('last.options.direct')=='example.com'
+        assert page.evaluate('last.options.direct')=='example.com' and page.evaluate('last.options.ipv6')=='proxy'
         assert page.evaluate('last.options.mode')=='custom' and not page.evaluate('last.options.quic') and page.evaluate('last.options.dnsTCP')
         tab('general')
         assert not q('enabled').is_checked()
@@ -328,7 +333,7 @@ with sync_playwright() as pw:
             window.sample={full:true,standby:'',active:'香港 01',version:'0.2.0',core:'26.11.9-udp64',status:'running',
              nodes:[{id:'one',name:'香港 01',group:'sub1'},{id:'two',name:'Test <b>1</b>',group:'sub1'},{id:'three',name:'日本 02',group:'manual',manual:true}],
              groups:[{id:'sub1',name:'example.org',updated:1781002800,count:2}],customGeo:false,geo:{ip:'0b2d80b71c59',site:'b8c5706889a8',updated:1781003100,ips:12,sites:1573,from:''},
-             options:{selected:'one',mode:'split',local:'223.5.5.5',remote:'1.1.1.1',direct:'',proxy:'',fallback:'proxy',udp:true,dnsTCP:false,quic:false,failover:false,boot:true,delay:10,fetch:'auto',nodesEvery:0,geoEvery:0,hour:4,geositeURL:'',geoipURL:''}};
+             options:{selected:'one',mode:'split',local:'223.5.5.5',remote:'1.1.1.1',direct:'',proxy:'',fallback:'proxy',udp:true,dnsTCP:false,quic:false,ipv6:'block',failover:false,boot:true,delay:10,fetch:'auto',nodesEvery:0,geoEvery:0,hour:4,geositeURL:'',geoipURL:''}};
             window.$request=async (action,[cookie,obj,op,data])=>{
                 const last=op==='action'?JSON.parse(data.payload):{action:'state'};
                 calls.push(last);
@@ -492,6 +497,14 @@ with sync_playwright() as pw:
         assert q('nodeNotice').bounding_box()['height']==height
         page.evaluate("sample.nodes.find(n=>n.name.startsWith('香港 01')).name='香港 01'")
         page.evaluate("sample.status='running';sample.options.selected='three';sample.active='日本 02'")
+        # The rules for IPv6 can do less than the setting asks for.
+        if locale=='en':
+            for setting,state,shown in [('block','block','Blocked'),('proxy','proxy','Proxied'),('proxy','tcp','TCP proxied, UDP blocked'),('proxy','node','Limited, no IPv6 at the node'),
+                                        ('proxy','block','Blocked, firmware cannot proxy it'),('block','off','Not controlled, firmware lacks support'),('direct','direct','Direct'),('block','','Not controlled, firmware lacks support')]:
+                page.evaluate("([setting,state])=>{sample.options.ipv6=setting;sample.ipv6=state}",[setting,state])
+                page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)
+                page.wait_for_function("(shown)=>document.getElementById('app').shadowRoot.getElementById('ipv6Status').textContent===shown",arg=shown)
+            page.evaluate("sample.options.ipv6='block';sample.ipv6='block'")
         # The router changed to a standby node.
         page.evaluate("sample.standby='one'")
         page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)

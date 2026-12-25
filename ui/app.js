@@ -16,7 +16,7 @@ function mount(host, request, language, readonly) {
  all('[data-t]',n=>n.textContent=t(n.dataset.t));
  const attrs=['Name','Host','Port','UUID','SNI','Key','ShortID','Fingerprint','Spider'];
  const fingerprints=['chrome','firefox','safari'];
- const fields=['selected','mode','local','remote','direct','proxy','fallback','udp','dnsTCP','quic','failover','boot','delay','fetch','nodesEvery','geoEvery','hour','geositeURL','geoipURL'];
+ const fields=['selected','mode','local','remote','direct','proxy','fallback','udp','dnsTCP','quic','ipv6','failover','boot','delay','fetch','nodesEvery','geoEvery','hour','geositeURL','geoipURL'];
  let state={nodes:[],groups:[]},busy=false,dirtyGeo=false,editing='',timer,attempts=0,disposed=false;
  let tab='general',pending=false,sourceURL='',adding=false;
  // Only routers with more memory than the E750 list the nodes and test them.
@@ -94,6 +94,8 @@ function mount(host, request, language, readonly) {
   show('udpHint',!el('udp').checked);
   show('quicHint',el('quic').checked);
   text('quicHint',t(state.full?'quicHintFull':'quicHint'));
+  const six=el('ipv6').value;
+  if(six)text('ipv6Hint',t({block:'ipv6BlockHint',proxy:'ipv6ProxyHint',direct:'ipv6DirectHint'}[six]));
   show('dnsTCPRow',el('udp').checked);show('dnsTCPHint',el('udp').checked);
   show('custom',hasLists());show('listHint',state.full);show('fallbackRow',el('mode').value==='custom');
   // In bypass mode the lists are exceptions that few people need.
@@ -343,6 +345,9 @@ function mount(host, request, language, readonly) {
   text('dnsStatus',dns.join(' · '));
   const quic=o.quic&&(o.udp||!proxied)?'allowed':state.full&&o.mode==='split'?'proxyBlocked':'blocked';
   text('udpStatus',t(o.udp?'taken':'direct')+' / '+t(quic));
+  // What the rules do can fall short of the setting. The firmware or the node decide.
+  const six=running?state.ipv6||'off':o.ipv6;
+  text('ipv6Status',t({proxy:'taken',direct:'direct',tcp:'ipv6TCP',node:'ipv6Node',off:'ipv6Off'}[six]||(o.ipv6==='proxy'?'ipv6Limited':'blocked')));
   el('enabled').checked=on();
  }
  function feedback(value='',kind=''){
@@ -433,7 +438,7 @@ function mount(host, request, language, readonly) {
   if(disposed||busy||document.hidden||!prior.full||!(o?.failover||o?.nodesEvery||o?.geoEvery)||prior.status!=='running')return;
   const next=await request('state',{}).catch(()=>null);
   if(disposed||busy||state!==prior||!next?.options)return;
-  if(next.status===prior.status&&next.options.selected===o.selected&&next.standby===prior.standby&&
+  if(next.status===prior.status&&next.options.selected===o.selected&&next.standby===prior.standby&&next.ipv6===prior.ipv6&&
      next.stateError===prior.stateError&&next.geoPending===prior.geoPending&&
      JSON.stringify(next.geo)===JSON.stringify(prior.geo)&&JSON.stringify(next.groups)===JSON.stringify(prior.groups)&&
      JSON.stringify(next.nodes)===JSON.stringify(prior.nodes))return;

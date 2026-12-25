@@ -55,6 +55,6 @@ curl -fsSL https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh -o /tmp/
 2. 在 **常规** 选择分流模式，点 **添加订阅** 导入 HTTPS 地址，或手动添加节点。
 3. 选好节点，打开 **启用 Q Lite**，等状态变为「运行中」。
 
-仅接管局域网 IPv4，IPv6 可能直连。请勿同时启用其他透明代理。
+v0.4.0 只接管局域网 IPv4，IPv6 可能直连。之后的版本默认禁止局域网 IPv6，也可以[改为分流或直连](docs/routing.md#ipv6)。请勿同时启用其他透明代理。
 
 [从源码构建](docs/build.md) · [第三方组件与许可](NOTICE)

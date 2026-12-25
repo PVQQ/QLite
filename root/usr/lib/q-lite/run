@@ -47,17 +47,19 @@ finish() {
     trap '' USR1
     for job in $watcher $tester; do kill "$job" 2>/dev/null || :; done
     unwiden
+    "$dir/firewall6" down || :
     "$dir/firewall" down || :
     if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fi
-    rm -f config.json pid lan cn.nft cn.keep dns standby again api api.lock relay relay.lock servers.json outbounds.json
+    rm -f config.json pid lan cn.nft cn.keep cn6.nft node6 busy6 dns standby again api api.lock relay relay.lock servers.json outbounds.json
 }
 # A service that was killed may have left these. Every start uses the chosen node.
-rm -f standby again outbounds.json lan servers.json
+rm -f standby again outbounds.json lan node6 busy6 servers.json
 echo $$ >pid
 trap finish EXIT
 trap 'status off; exit 0' TERM INT
 status waiting
 "$dir/firewall" down || fail firewall
+"$dir/firewall6" down || :
 while :; do
     state=$(ubus call network.interface.lan status 2>/dev/null || :)
     dev=$(jsonfilter -s "$state" -e '@.l3_device' 2>/dev/null || :)
@@ -72,11 +74,36 @@ done
 render() {
     opts=$("$dir/control" render "$addr") || fail config
     set -- $opts
-    [ "$#" -eq 6 ] || fail config
+    [ "$#" -eq 7 ] || fail config
     export XRAY_LOCATION_ASSET=$1
-    udp=$2; quic=$3; delay=$4; dns=$5; failover=$6
+    udp=$2; quic=$3; delay=$4; dns=$5; failover=$6; ipv6=$7
 }
+# The config has listeners for IPv6 only if they are guarded by now.
+"$dir/firewall6" listen "$dev" || :
 render
+# Trouble with IPv6 never stops the service. The page shows what the rules do. If they
+# are not done, because ip6tables was busy, the check below tries again.
+up6() { "$dir/firewall6" up "$dev" "$ipv6" "$udp" "$quic" || :; }
+# Clients would wait for a server without IPv6, so ask before it gets anything.
+ask6() {
+    [ "$ipv6" = proxy ] && [ -s lan6 ] || return 0
+    has=false
+    if [ "$dns" = off ] || "$dir/control" probe6; then has=true; fi
+    "$dir/firewall6" node "$has" || :
+}
+# The sockets for IPv4 outlive a LAN that goes away for a while. New ones need it.
+lan_ready() { ip -4 addr show dev "$dev" 2>/dev/null | grep -q "inet $addr/"; }
+# Set lost rules again. The listeners belong to one LAN device, so another one needs
+# a new start of the core.
+restore6() {
+    if "$dir/firewall6" check || ! lan_ready; then return 0; fi
+    was=$(cat lan6 2>/dev/null || :)
+    "$dir/firewall6" down || return 0
+    # Only a core that was started with the listeners has them.
+    [ -z "$was" ] || "$dir/firewall6" listen "$dev" || :
+    up6
+    if [ -s lan6 ] && [ "$(cat lan6)" != "$was" ]; then : >again; fi
+}
 if [ "$1" = boot ]; then
     while [ "$delay" -gt 0 ]; do sleep 1; delay=$((delay-1)); done
 fi
@@ -100,27 +127,44 @@ launch() {
     rm -f api relay
     "$dir/xray" run -config "$d/config.json" >/dev/null 2>&1 &
     pid=$!
+    six=''
+    [ "$ipv6" = direct ] || [ ! -s lan6 ] || six=1
     # Check the sockets owned by this child, not just an occupied TCP port.
     n=0
     while :; do
-        kill -0 "$pid" 2>/dev/null || fail core
-        if [ "$(ls -l /proc/"$pid"/fd/ 2>/dev/null | awk -F'[][]' '/socket:\[/{print $2}' | awk -v udp="$udp" '
+        if ! kill -0 "$pid" 2>/dev/null; then
+            [ -n "$six" ] || fail core
+            # The address may have gone since the config was written. The rest of the
+            # service has to start all the same.
+            "$dir/firewall6" down || :
+            rm -f lan6 ipv6
+            # The file lan says that the service handles traffic already.
+            [ ! -f lan ] || up6
+            "$dir/control" render "$addr" $tcp >/dev/null || fail config
+            rm -f cn.nft
+            launch
+            return
+        fi
+        if [ "$(ls -l /proc/"$pid"/fd/ 2>/dev/null | awk -F'[][]' '/socket:\[/{print $2}' | awk -v udp="$udp" -v six="$six" '
             FILENAME=="-" {own[$1]=1;next}
+            $10 in own && FILENAME ~ /6$/ {if ($4=="0A" && $2 ~ /:4C4C$/) six=""; next}
             $10 in own && $4=="0A" && $2 ~ /:4C4[BCD]$/ {tcp++}
             $10 in own && $2 ~ /:4C4C$/ && FILENAME ~ /udp$/ {dns=1}
             $10 in own && $2 ~ /:4C4E$/ && FILENAME ~ /udp$/ {up=1}
-            END {print (tcp>=3 && dns && (udp!="true" || up))?1:0}
-        ' - /proc/net/tcp /proc/net/udp)" = 1 ]; then break; fi
+            END {print (tcp>=3 && dns && six=="" && (udp!="true" || up))?1:0}
+        ' - /proc/net/tcp /proc/net/udp ${six:+/proc/net/tcp6})" = 1 ]; then break; fi
         n=$((n+1)); [ "$n" -lt 180 ] || fail timeout
         sleep 1
     done
 }
 bring_up() {
+    tcp=''
     launch
     # A node that drops UDP DNS would delay every lookup, cached or not. Find out
     # before taking over any traffic, and start once more with TCP alone.
     if [ "$dns" = udp ] && ! "$dir/control" probe; then
         stop_core
+        tcp=tcp
         "$dir/control" render "$addr" tcp >/dev/null || fail config
         rm -f cn.nft
         dns=tcp-after-probe
@@ -137,9 +181,13 @@ takeover() {
 }
 why=firewall
 takeover || fail "$why"
+up6
+ask6
 # fw3 on old firmware clears every iptables table when it restarts, and traffic
 # would go out directly while the page still says running.
 restore() {
+    restore6
+    [ "$step" = 1 ] || return 0
     if "$dir/firewall" check; then return 0; fi
     n=0
     until why=firewall; "$dir/firewall" down && { cp cn.keep cn.nft 2>/dev/null || :; } &&
@@ -188,26 +236,43 @@ refresh_cn() {
 relaunch() {
     rm -f again
     status starting
+    # The old core works again when the LAN is back. A new one could not even start.
+    n=0
+    until lan_ready || [ "$n" -ge 30 ]; do n=$((n+1)); sleep 2; done
+    restore6
+    rm -f again
     render
+    # Until the new node has been asked, refuse. If an old list stays, start over.
+    "$dir/firewall6" node false && "$dir/firewall6" ranges || { "$dir/firewall6" down || :; render; up6; }
     refresh_cn
     stop_core
     bring_up
+    [ -f ipv6 ] || up6
+    ask6
     status running
 }
 # On iptables even Lite must restore chains after a firewall restart.
-if [ -n "$full" ] || [ -s table ]; then
+# IPv6 needs this on any firmware. With nft, Lite does only that, and less often.
+step=1
+[ -n "$full" ] || [ -s table ] || [ -s table6 ] || [ -s udp6 ] || [ ! -f ipv6 ] || step=6
+if [ "$step" = 1 ] || [ -s lan6 ]; then
     # The signal only ends wait below. BusyBox would run a longer handler inside itself.
     trap : USR1
     # Do not outlive a service that was killed and could not clean up.
     alive() { kill -0 "$$" 2>/dev/null && [ "$(cat pid 2>/dev/null)" = "$$" ]; }
     ( trap - EXIT TERM INT USR1
       n=0
-      while sleep 5 && alive; do
-          if [ -f again ] || ! "$dir/firewall" check; then kill -USR1 "$$" || exit; fi
+      while sleep $((step*5)) && alive; do
+          if [ -f again ] || ! "$dir/firewall6" check || { [ "$step" = 1 ] && ! "$dir/firewall" check; }; then kill -USR1 "$$" || exit; fi
           # Subscriptions and rules that are due. Go does not know the zone in /etc/TZ.
           # Not as a child of this loop: its end would cut the sleep of BusyBox short.
-          n=$((n+1))
-          if [ -n "$full" ] && [ "$n" -ge 60 ]; then n=0; ( "$dir/control" auto "$(date +%z)" & ); fi
+          n=$((n+step))
+          if [ "$n" -ge 60 ]; then
+              n=0
+              [ -z "$full" ] || ( "$dir/control" auto "$(date +%z)" & )
+              # The node may only have been down for a moment.
+              [ "$(cat ipv6 2>/dev/null)" != node ] || ( "$dir/control" follow6 & )
+          fi
       done ) &
     watcher=$!
     if [ -n "$full" ] && [ "$failover" = true ]; then

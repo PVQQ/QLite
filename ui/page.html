@@ -20,6 +20,7 @@
       <div class="stat"><span data-t="route"></span><span id="routeStatus"></span></div>
       <div class="stat"><span>DNS</span><span id="dnsStatus"></span></div>
       <div class="stat"><span>UDP / QUIC</span><span id="udpStatus"></span></div>
+      <div class="stat"><span>IPv6</span><span id="ipv6Status"></span></div>
      </div>
      <div id="standbyNote" class="result warn" hidden></div>
      <div id="ms" class="result" role="status" hidden></div>
@@ -84,6 +85,8 @@
     <p id="dnsTCPHint" data-t="dnsTCPHint"></p>
     <label class="row"><span data-t="quic"></span><input type="checkbox" role="switch" id="quic"></label>
     <p id="quicHint" data-t="quicHint"></p>
+    <label class="row"><span data-t="ipv6"></span><select id="ipv6"><option value="block" data-t="ipv6Block"></option><option value="proxy" data-t="ipv6Proxy"></option><option value="direct" data-t="direct"></option></select></label>
+    <p id="ipv6Hint"></p>
     <h2 data-t="geo"></h2>
     <div class="row"><span data-t="ruleOrigin"></span><span id="geoState"></span></div>
     <p id="liteGeoHint" data-t="liteGeoHint" hidden></p>

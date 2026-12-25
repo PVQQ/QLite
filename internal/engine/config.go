@@ -18,6 +18,7 @@ type Settings struct {
 	Direct   string `json:"direct"`
 	Proxy    string `json:"proxy"`
 	Default  string `json:"fallback"`
+	IPv6     string `json:"ipv6"` // what happens to IPv6 from the LAN: block, proxy or direct
 	QUIC     bool   `json:"quic"`
 	UDP      bool   `json:"udp"`
 	DNSTCP   bool   `json:"dnsTCP"`
@@ -49,6 +50,9 @@ func (s *Settings) Upgrade() {
 	if s.Fetch == "" {
 		s.Fetch, s.Hour = "auto", Defaults().Hour
 	}
+	if s.IPv6 == "" {
+		s.IPv6 = Defaults().IPv6
+	}
 }
 
 // Full is set at control startup from the installed feature profile.
@@ -57,8 +61,10 @@ var Full = true
 // QUIC starts blocked. Vision can hand HTTPS over TCP to the kernel, while every
 // proxied QUIC packet is encrypted again. In tests that took more than ten times
 // the processor time for each byte.
+//
+// IPv6 starts blocked, because it would go around the proxy, and with it the DNS rules.
 func Defaults() Settings {
-	return Settings{Mode: "split", Local: "223.5.5.5", Remote: "1.1.1.1", Default: "proxy", UDP: true, Delay: 10, Fetch: "auto", Hour: 4}
+	return Settings{Mode: "split", Local: "223.5.5.5", Remote: "1.1.1.1", Default: "proxy", IPv6: "block", UDP: true, Delay: 10, Fetch: "auto", Hour: 4}
 }
 
 type Profile struct {
@@ -80,6 +86,9 @@ func (s Settings) Valid() bool {
 		if uri != "" && !validURL(uri) {
 			return false
 		}
+	}
+	if s.IPv6 != "block" && s.IPv6 != "proxy" && s.IPv6 != "direct" {
+		return false
 	}
 	if s.Fetch != "auto" && s.Fetch != "proxy" && s.Fetch != "direct" || s.Hour < 0 || s.Hour > 23 || s.NodesEvery < 0 || s.NodesEvery > 30 || s.GeoEvery < 0 || s.GeoEvery > 30 {
 		return false

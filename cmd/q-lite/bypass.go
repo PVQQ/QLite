@@ -11,26 +11,31 @@ import (
 // unless the user sends some of it to the proxy. It reads the geoip.dat that Xray is
 // about to load, so both agree. Failure is harmless. Xray then routes the same
 // addresses itself.
+//
+// For IPv6 the set is always there, and the file replaces what it holds.
 func writeBypass(asset string, s engine.Settings) {
-	path := runtimeDir + "/cn.nft"
+	path, path6 := runtimeDir+"/cn.nft", runtimeDir+"/cn6.nft"
 	os.Remove(path)
-	if s.Mode != "split" {
-		return
+	os.Remove(path6)
+	var file []byte
+	if s.Mode == "split" {
+		file, _ = os.ReadFile(asset + "/geoip.dat")
 	}
-	file, err := os.ReadFile(asset + "/geoip.dat")
-	if err != nil {
-		return
+	if s.IPv6 == "proxy" {
+		set := "flush set ip6 q_lite cn\n"
+		if ranges, err := s.KernelRanges(file, true); err == nil && len(ranges) > 0 {
+			set += nftElements("ip6", ranges)
+		}
+		_ = atomic(path6, []byte(set))
 	}
-	ranges, err := s.KernelRanges(file)
-	if err != nil || len(ranges) == 0 {
-		return
+	if ranges, err := s.KernelRanges(file, false); err == nil && len(ranges) > 0 {
+		_ = atomic(path, []byte("add set ip q_lite cn { type ipv4_addr; flags interval; }\n"+nftElements("ip", ranges)))
 	}
-	_ = atomic(path, []byte(nftSet(ranges)))
 }
 
-func nftSet(ranges []engine.Range) string {
+func nftElements(family string, ranges []engine.Range) string {
 	var b strings.Builder
-	b.WriteString("add set ip q_lite cn { type ipv4_addr; flags interval; }\nadd element ip q_lite cn { ")
+	b.WriteString("add element " + family + " q_lite cn { ")
 	for i, r := range ranges {
 		if i > 0 {
 			b.WriteString(", ")

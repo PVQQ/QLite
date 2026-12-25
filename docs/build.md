@@ -13,6 +13,8 @@ python3 scripts/build.py
 
 安装 Playwright 和 Chromium 后，可以运行 `python3 tests/view.py`。测试读取构建好的 GL 管理页面，用模拟接口检查三种语言、英文回退、分组管理和应用反馈。
 
+`tests/network6.py` 用网络命名空间搭出客户端、路由器、节点和外网，运行真实的服务脚本与 Xray，检查 IPv6 的各种设置和固件条件。它会写入系统目录，只能在可以随时丢弃的 Linux 虚拟机里以 root 运行，用法见文件开头。CI 会自动运行。
+
 ## 单独修复一键安装
 
 `scripts/pin.py` 将 `scripts/preflight.sh` 和 `scripts/install.sh` 写入仓库根目录的安装脚本。修复当前版本的安装逻辑时，先把该平台已发布的原包放到 `build` 目录，核对它与线上脚本的 SHA-256 一致，再用同一标签和 `--platform` 重新生成脚本。其他平台会保留线上脚本里的地址和校验值。提交前确认下载地址和校验值都没变。发布页的历史附件和离线安装器不会随之更新。

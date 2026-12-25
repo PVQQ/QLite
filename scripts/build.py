@@ -84,7 +84,7 @@ def prepare(temp,archive,platform):
     def normalize(info):
         info.uid=info.gid=info.mtime=0
         info.uname=info.gname='root'
-        info.mode=0o755 if info.isdir() or info.name in ('pkg/control','pkg/xray','pkg/run','pkg/firewall','pkg/remove','pkg/ui/usr/libexec/rpcd/q-lite','pkg/ui/etc/init.d/q-lite') else 0o644
+        info.mode=0o755 if info.isdir() or info.name in ('pkg/control','pkg/xray','pkg/run','pkg/firewall','pkg/firewall6','pkg/remove','pkg/ui/usr/libexec/rpcd/q-lite','pkg/ui/etc/init.d/q-lite') else 0o644
         return info
     payload=io.BytesIO()
     with tarfile.open(mode='w',fileobj=payload,format=tarfile.USTAR_FORMAT) as tar:

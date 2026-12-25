@@ -10,7 +10,7 @@ import (
 
 var errGeoIP = errors.New("geoip")
 
-// Range is an inclusive IPv4 range.
+// Range is an inclusive range of addresses.
 type Range struct{ From, To netip.Addr }
 
 // fields calls fn for each field of a protobuf message. Length-delimited fields
@@ -48,6 +48,19 @@ func fields(b []byte, fn func(num uint64, data []byte, v uint64) error) error {
 // Ranges returns the merged IPv4 ranges of one category in a geoip.dat file.
 // Xray uses the first entry with a matching code, so this does too.
 func Ranges(file []byte, category string) ([]Range, error) {
+	list, err := ranges(file, category, false)
+	if err == nil && len(list) == 0 {
+		err = errGeoIP
+	}
+	return list, err
+}
+
+// ranges does the same for either family. A category may have none.
+func ranges(file []byte, category string, six bool) ([]Range, error) {
+	size := 4
+	if six {
+		size = 16
+	}
 	var list []Range
 	found := false
 	err := fields(file, func(num uint64, entry []byte, _ uint64) error {
@@ -89,36 +102,43 @@ func Ranges(file []byte, category string) ([]Range, error) {
 			if err != nil {
 				return err
 			}
-			if len(ip) == 16 {
-				continue
-			}
-			if len(ip) != 4 || bits > 32 {
+			a, ok := netip.AddrFromSlice(ip)
+			if !ok || bits > uint64(a.BitLen()) {
 				return errGeoIP
 			}
-			first := binary.BigEndian.Uint32(ip) &^ uint32(1<<(32-bits)-1)
-			list = append(list, Range{v4(first), v4(first | uint32(1<<(32-bits)-1))})
+			if len(ip) == size {
+				p := netip.PrefixFrom(a, int(bits)).Masked()
+				list = append(list, Range{p.Addr(), last(p)})
+			}
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	if len(list) == 0 {
+	if err != nil || !found {
 		return nil, errGeoIP
 	}
 	slices.SortFunc(list, func(a, b Range) int { return a.From.Compare(b.From) })
-	merged := list[:1]
-	for _, r := range list[1:] {
-		last := &merged[len(merged)-1]
-		if next := last.To.Next(); next.IsValid() && r.From.Compare(next) > 0 {
-			merged = append(merged, r)
-		} else if r.To.Compare(last.To) > 0 {
-			last.To = r.To
+	var merged []Range
+	for _, r := range list {
+		if n := len(merged); n > 0 {
+			end := &merged[n-1].To
+			if next := end.Next(); !next.IsValid() || r.From.Compare(next) <= 0 {
+				if r.To.Compare(*end) > 0 {
+					*end = r.To
+				}
+				continue
+			}
 		}
+		merged = append(merged, r)
 	}
 	return merged, nil
 }
 
-func v4(n uint32) netip.Addr {
-	return netip.AddrFrom4([4]byte(binary.BigEndian.AppendUint32(nil, n)))
+// last returns the last address of p.
+func last(p netip.Prefix) netip.Addr {
+	a := p.Addr().AsSlice()
+	for i := p.Bits(); i < len(a)*8; i++ {
+		a[i/8] |= 0x80 >> (i % 8)
+	}
+	end, _ := netip.AddrFromSlice(a)
+	return end
 }

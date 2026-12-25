@@ -33,14 +33,24 @@ direct	Direct	直连	直連
 proxy	Proxy	代理	代理
 local	Direct DNS · IPv4	直连 DNS · IPv4	直連 DNS · IPv4
 remote	Proxy DNS · IPv4	代理 DNS · IPv4	代理 DNS · IPv4
-scope	LAN IPv4 only. IPv6 and browser DoH bypass DNS rules. A stopped service restores direct access.	只接管局域网 IPv4。IPv6 和浏览器加密 DNS 不受 DNS 规则控制。停止后恢复直连。	僅接管區域網路 IPv4。IPv6 和瀏覽器加密 DNS 不受 DNS 規則控制。停止後恢復直連。
+scope	Browser DoH bypasses the DNS rules. A stopped service restores direct access.	浏览器加密 DNS 不受 DNS 规则控制。停止后恢复直连。	瀏覽器加密 DNS 不受 DNS 規則控制。停止後恢復直連。
 udp	Proxy UDP via TPROXY	通过 TPROXY 接管 UDP	透過 TPROXY 接管 UDP
-udpHint	With UDP proxy off, QUIC is blocked so that browsers use proxied TCP, unless all traffic is direct. Other UDP except DNS travels directly.	关闭后会拦截 QUIC，让浏览器改用走代理的 TCP，全部直连时除外。除 DNS 外，其他 UDP 会直连。	關閉後會攔截 QUIC，讓瀏覽器改用走代理的 TCP，全部直連時除外。除 DNS 外，其他 UDP 會直連。
+udpHint	With UDP proxy off, QUIC is blocked so that browsers use proxied TCP, unless all traffic is direct. Other IPv4 UDP except DNS travels directly.	关闭后会拦截 QUIC，让浏览器改用走代理的 TCP，全部直连时除外。除 DNS 外，其他 IPv4 UDP 会直连。	關閉後會攔截 QUIC，讓瀏覽器改用走代理的 TCP，全部直連時除外。除 DNS 外，其他 IPv4 UDP 會直連。
 dnsTCP	Proxy DNS over TCP only	代理 DNS 只用 TCP	代理 DNS 只用 TCP
 dnsTCPHint	Leave this off normally. Q Lite tests UDP DNS at startup. Turn it on if lookups become slow later.	平时不用打开。Q Lite 启动时会检测 UDP DNS，如果之后解析变慢再打开。	平時不用開啟。Q Lite 啟動時會檢測 UDP DNS，如果之後解析變慢再開啟。
 quic	Allow QUIC (UDP 443)	允许 QUIC（UDP 443）	允許 QUIC（UDP 443）
 quicHint	Keep this off on slower routers such as the E750. Browsers switch to TCP, which uses far less CPU.	E750 等性能较弱的路由器建议关闭。浏览器会改用 TCP，占用的 CPU 少得多。	E750 等效能較弱的路由器建議關閉。瀏覽器會改用 TCP，耗用的 CPU 少得多。
 quicHintFull	Best left off. Proxied QUIC is encrypted packet by packet and takes over ten times the CPU of TCP. With it off, browsers use proxied TCP. QUIC to mainland addresses is not affected when bypassing mainland China.	建议关闭。走代理的 QUIC 要逐包重新加密，占用的 CPU 是 TCP 的十倍以上。关闭后浏览器会改用 TCP。绕过大陆时，直连大陆的 QUIC 不受影响。	建議關閉。走代理的 QUIC 要逐包重新加密，耗用的 CPU 是 TCP 的十倍以上。關閉後瀏覽器會改用 TCP。繞過大陸時，直連大陸的 QUIC 不受影響。
+ipv6	IPv6 from the LAN	局域网 IPv6	區域網路 IPv6
+ipv6Block	Block	禁止	禁止
+ipv6Proxy	Route like IPv4	与 IPv4 一样分流	與 IPv4 一樣分流
+ipv6BlockHint	Devices use IPv4 instead, so nothing goes around the proxy. Sites that only have IPv6 do not open.	设备会改用 IPv4，避免绕过代理。只有 IPv6 的网站会打不开。	裝置會改用 IPv4，避免繞過代理。只有 IPv6 的網站會打不開。
+ipv6ProxyHint	Proxied domains still get IPv4 addresses only, so this matters for direct sites and for apps that connect to an IPv6 address. Q Lite tests at startup whether the server of the node has IPv6. If it does not, only the mainland addresses that the kernel forwards itself stay available.	走代理的域名仍只返回 IPv4 地址，所以主要影响直连网站和直接连接 IPv6 地址的应用。Q Lite 启动时会检测节点服务器有没有 IPv6，没有时只放行由内核直接转发的大陆 IPv6。	走代理的網域仍只回傳 IPv4 位址，所以主要影響直連網站和直接連線 IPv6 位址的應用程式。Q Lite 啟動時會檢測節點伺服器有沒有 IPv6，沒有時只放行由核心直接轉發的中國大陸 IPv6。
+ipv6DirectHint	IPv6 goes around the proxy and the DNS rules. Sites can see your own address.	IPv6 会绕过代理和 DNS 规则，网站能看到你自己的地址。	IPv6 會繞過代理和 DNS 規則，網站能看到你自己的位址。
+ipv6TCP	TCP proxied, UDP blocked	已接管 TCP，禁止 UDP	已接管 TCP，禁止 UDP
+ipv6Node	Limited, no IPv6 at the node	受限，节点没有 IPv6	受限，節點沒有 IPv6
+ipv6Limited	Blocked, firmware cannot proxy it	已禁止，固件不支持代理 IPv6	已禁止，韌體不支援代理 IPv6
+ipv6Off	Not controlled, firmware lacks support	未接管，固件不支持	未接管，韌體不支援
 boot	Start on boot	开机自动运行	開機自動執行
 delay	Delay after network is ready (s)	网络就绪后延迟启动（秒）	網路就緒後延遲啟動（秒）
 geo	Geo rules	Geo 规则库	Geo 規則庫
@@ -161,11 +171,11 @@ down	Failed	不通	不通
 manage	Subscriptions	管理订阅	管理訂閱
 myDirect	Always direct	我的直连	我的直連
 myProxy	Always proxied	我的代理	我的代理
-listHint	One entry per line: a domain with its subdomains, an IPv4 range such as 203.0.113.0/24, a Geosite category such as geosite:netflix or a GeoIP category such as geoip:telegram. Proxy entries take priority. With a domain or geosite entry under Always proxied, Xray forwards mainland traffic instead of the kernel, which takes more CPU.	每行一条，可以填域名（包含子域名）、IPv4 段（如 203.0.113.0/24）、Geosite 分类（如 geosite:netflix）或 GeoIP 分类（如 geoip:telegram）。代理优先于直连。绕过大陆时，「我的代理」里有域名或 geosite 分类的话，大陆流量改由 Xray 转发，占用的 CPU 会多一些。	每行一條，可以填網域（包含子網域）、IPv4 網段（如 203.0.113.0/24）、Geosite 分類（如 geosite:netflix）或 GeoIP 分類（如 geoip:telegram）。代理優先於直連。繞過大陸時，「我的代理」裡有網域或 geosite 分類的話，大陸流量改由 Xray 轉發，耗用的 CPU 會多一些。
+listHint	One entry per line: a domain with its subdomains, an IP range such as 203.0.113.0/24 or 2001:db8::/32, a Geosite category such as geosite:netflix or a GeoIP category such as geoip:telegram. Proxy entries take priority. With a domain or geosite entry under Always proxied, Xray forwards mainland traffic instead of the kernel, which takes more CPU.	每行一条，可以填域名（包含子域名）、IP 段（如 203.0.113.0/24 或 2001:db8::/32）、Geosite 分类（如 geosite:netflix）或 GeoIP 分类（如 geoip:telegram）。代理优先于直连。绕过大陆时，「我的代理」里有域名或 geosite 分类的话，大陆流量改由 Xray 转发，占用的 CPU 会多一些。	每行一條，可以填網域（包含子網域）、IP 網段（如 203.0.113.0/24 或 2001:db8::/32）、Geosite 分類（如 geosite:netflix）或 GeoIP 分類（如 geoip:telegram）。代理優先於直連。繞過大陸時，「我的代理」裡有網域或 geosite 分類的話，大陸流量改由 Xray 轉發，耗用的 CPU 會多一些。
 customHintFull	Only your own lists count. Everything else follows the setting below.	只按下面两个列表分流，其余流量按「其他域名和 IP」处理。	只按下面兩個清單分流，其餘流量按「其他網域和 IP」處理。
 builtinFull	Bundled full rules	内置完整规则	內建完整規則
 downloadedFull	Downloaded full rules	已下载的完整规则	已下載的完整規則
-entry	Not a domain, IPv4 range or known category:	无法识别的条目，请检查域名、IPv4 段或分类名：	無法識別的條目，請檢查網域、IPv4 網段或分類名：
+entry	Not a domain, IP range or known category:	无法识别的条目，请检查域名、IP 段或分类名：	無法識別的條目，請檢查網域、IP 網段或分類名：
 listSize	Up to 512 entries and 16 KB per list.	每个列表最多 512 条、16 KB。	每個清單最多 512 條、16 KB。
 geoEntry	These rules lack a category that is needed. Current rules kept. Missing:	这份规则缺少需要的分类，已保留当前规则。缺少：	這份規則缺少需要的分類，已保留目前規則。缺少：
 exceptions	Exceptions (optional)	例外规则（可选）	例外規則（可選）

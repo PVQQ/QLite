@@ -57,7 +57,7 @@ func TestRenderedQUIC(t *testing.T) {
 		os.Stdout = old
 		w.Close()
 		out, _ := io.ReadAll(r)
-		if f := strings.Fields(string(out)); err != nil || len(f) != 6 || f[2] != map[bool]string{false: "direct", true: "true"}[udp] {
+		if f := strings.Fields(string(out)); err != nil || len(f) != 7 || f[6] != "block" || f[2] != map[bool]string{false: "direct", true: "true"}[udp] {
 			t.Fatal(udp, string(out), err)
 		}
 		if want := fmt.Sprintf(" quic=%t ", udp); !strings.Contains(report(s), want) {

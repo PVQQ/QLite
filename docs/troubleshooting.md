@@ -35,6 +35,15 @@ ubus -t 15 call q-lite state | jsonfilter -e '@.version'
 - 接管 UDP 需要固件带 TPROXY 模块。缺少时会显示提示，请安装 `iptables-mod-tproxy` 或 `kmod-nft-tproxy`，或关闭 UDP 接管。
 - 如果固件让网桥流量也经过 iptables，TPROXY 收不到 UDP。这时 Q Lite 不会启动，并提示运行 `sysctl -w net.bridge.bridge-nf-call-iptables=0`。这项设置重启后会还原，要长期生效请写入 `/etc/sysctl.conf`。如果仍然提示，再运行 `echo 0 > /sys/class/net/br-lan/bridge/nf_call_iptables`。有些固件的硬件加速会用到它，改完请确认网速正常，或者改为关闭 UDP 接管。
 
+## IPv6 没有按设置工作
+
+**常规** 页面的 IPv6 一栏显示实际状态，括号里是诊断日志中 `ipv6_rules` 的值。
+
+- **受限，节点没有 IPv6**（`node`）。通过节点访问不了 IPv6，通常是服务器没有开通。请在服务器上开通 IPv6 或换一个节点。Q Lite 每隔几分钟重新检测，重启会立即检测。由内核直接转发的大陆 IPv6 不受影响。
+- **已接管 TCP，禁止 UDP**（`tcp`）。没有开启 UDP 接管，或固件缺少 IPv6 的 TPROXY 模块。
+- **已禁止，固件不支持代理 IPv6**（`block`）。固件没有 `nft`，或缺少 IPv6 的 NAT、FIB 模块。网桥流量经过 ip6tables 时也会这样，可以运行 `sysctl -w net.bridge.bridge-nf-call-ip6tables=0` 后重启 Q Lite。如果没有变化，再运行 `echo 0 > /sys/class/net/br-lan/bridge/nf_call_ip6tables`。有些固件的硬件加速会用到它，改完请确认网速正常。
+- **未接管，固件不支持**（`off`）。`nft` 和 `ip6tables` 都不能用，IPv6 会直连。请在路由器后台关闭 IPv6。值为 `none` 时，防火墙被其他程序占用，Q Lite 会在几秒后重试。
+
 ## 检查丢包
 
 需要从客户端对照时，可以在接入这台路由器的电脑上使用 [qlite_probe.py](../scripts/qlite_probe.py)。脚本通过 SSH 只读采集整机计数。普通测试会查询公共域名、访问 Google 和 Cloudflare，并在启用 UDP 代理时向 Cloudflare 发起 STUN 请求。第二次用 `--load`，看到提示后在浏览器中测速。报告在 Mac 的「下载」文件夹，其他系统保存在当前目录，完成时会显示完整路径。

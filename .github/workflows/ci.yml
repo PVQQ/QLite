@@ -50,3 +50,28 @@ jobs:
           mkdir -p build
           tar czf build/q-lite-mips.tgz pkg/ui
           CHROMIUM="$(command -v google-chrome)" python tests/view.py
+
+  network6:
+    name: IPv6 network tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Install what the test needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y busybox-static nftables iptables
+          sudo modprobe -a nft_tproxy xt_TPROXY || sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+          curl -fsSLo /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
+          echo 'b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82  /tmp/xray.zip' | sha256sum -c
+          unzip -q /tmp/xray.zip xray -d /tmp
+      - name: Run the service between a client, a node and a small internet
+        run: |
+          CGO_ENABLED=0 go build -o /tmp/control ./cmd/q-lite
+          sudo python3 -B tests/network6.py /tmp/control /tmp/xray
