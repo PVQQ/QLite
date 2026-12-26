@@ -14,7 +14,7 @@ func testIPv6Config(t *testing.T) {
 	n, _ := parse(example())
 	for _, mode := range []string{"split", "global", "custom"} {
 		for _, udp := range []bool{false, true} {
-			for _, six := range []string{"direct", "block", "proxy"} {
+			for _, six := range []string{"direct", "block", "proxy", "auto"} {
 				s := Defaults()
 				s.Selected, s.Mode, s.UDP, s.IPv6 = n.ID, mode, udp, six
 				config := func() M {
@@ -25,7 +25,7 @@ func testIPv6Config(t *testing.T) {
 					return c
 				}
 				c, plain := config(), config()
-				AddIPv6(c, s, "br-lan")
+				AddIPv6(c, s, "br-lan", "local")
 				accept(t, c)
 				var tags []string
 				for _, in := range c["inbounds"].([]M) {
@@ -42,21 +42,42 @@ func testIPv6Config(t *testing.T) {
 						t.Fatal(mode, tag, "sniffing")
 					}
 				}
-				want := map[string]string{"direct": "", "block": "resolver6", "proxy": "resolver6 clients6 check6"}[six]
-				if six == "proxy" && udp {
+				want := map[string]string{"direct": "", "block": "resolver6", "proxy": "resolver6 clients6 check6", "auto": "resolver6 clients6 check6"}[six]
+				if (six == "proxy" || six == "auto") && udp {
 					want = "resolver6 clients6 udp6 check6"
 				}
 				if got := strings.Join(tags, " "); got != want {
 					t.Fatal(mode, udp, six, got)
 				}
 				// Nothing about IPv4 changes, and DNS only in proxy mode.
-				if six != "proxy" {
+				if six != "proxy" && six != "auto" {
 					a, _ := json.Marshal([]any{c["dns"], c["outbounds"]})
 					b, _ := json.Marshal([]any{plain["dns"], plain["outbounds"]})
 					if string(a) != string(b) {
 						t.Fatal(mode, six, string(a))
 					}
 					continue
+				}
+				for _, capability := range []string{"v4", "dual"} {
+					other := config()
+					AddIPv6(other, s, "br-lan", capability)
+					dns := other["dns"].(M)
+					if capability == "v4" {
+						if dns["queryStrategy"] != "UseIPv4" {
+							t.Fatal(capability, dns)
+						}
+						continue
+					}
+					accept(t, other)
+					if dns["queryStrategy"] != "UseIP" {
+						t.Fatal("missing AAAA", dns)
+					}
+					for _, r := range dns["servers"].([]M) {
+						names, _ := r["domains"].([]string)
+						if (r["queryStrategy"] == "UseIPv4") != slices.Contains(names, "full:node.example.org") {
+							t.Fatal("unexpected resolver family", r)
+						}
+					}
 				}
 				dns := c["dns"].(M)
 				for _, server := range dns["servers"].([]M) {
@@ -76,12 +97,22 @@ func testIPv6Config(t *testing.T) {
 }
 
 func TestIPv6Setting(t *testing.T) {
+	if Defaults().IPv6 != "auto" {
+		t.Fatal("fresh installation must auto-detect IPv6")
+	}
+	for _, prior := range []string{"block", "auto", "proxy", "direct"} {
+		s := Settings{IPv6: prior}
+		s.Upgrade()
+		if s.IPv6 != prior {
+			t.Fatal("upgrade changed IPv6", prior, s.IPv6)
+		}
+	}
 	// A state file from before this setting existed.
 	s := Settings{Fetch: "auto"}
 	if s.Upgrade(); s.IPv6 != "block" {
 		t.Fatal(s.IPv6)
 	}
-	for v, want := range map[string]bool{"block": true, "proxy": true, "direct": true, "": false, "on": false} {
+	for v, want := range map[string]bool{"auto": true, "block": true, "proxy": true, "direct": true, "": false, "on": false} {
 		s := Defaults()
 		if s.IPv6 = v; s.Valid() != want {
 			t.Fatal(v)

@@ -53,13 +53,15 @@ quicHintFull	Best left off. Proxied QUIC is encrypted packet by packet and takes
 ipv6	IPv6 from the LAN	局域网 IPv6	區域網路 IPv6
 ipv6Block	Block	禁止	禁止
 ipv6Proxy	Route like IPv4	与 IPv4 一样分流	與 IPv4 一樣分流
-ipv6BlockHint	Devices use IPv4 instead, so nothing goes around the proxy. Sites that only have IPv6 do not open.	设备会改用 IPv4，避免绕过代理。只有 IPv6 的网站会打不开。	裝置會改用 IPv4，避免繞過代理。只有 IPv6 的網站會打不開。
-ipv6ProxyHint	Proxied domains still get IPv4 addresses only, so this matters for direct sites and for apps that connect to an IPv6 address. Q Lite tests at startup whether the server of the node has IPv6. If it does not, only the mainland addresses that the kernel forwards itself stay available.	走代理的域名仍只返回 IPv4 地址，所以主要影响直连网站和直接连接 IPv6 地址的应用。Q Lite 启动时会检测节点服务器有没有 IPv6，没有时只放行由内核直接转发的大陆 IPv6。	走代理的網域仍只回傳 IPv4 位址，所以主要影響直連網站和直接連線 IPv6 位址的應用程式。Q Lite 啟動時會檢測節點伺服器有沒有 IPv6，沒有時只放行由核心直接轉發的中國大陸 IPv6。
+ipv6BlockHint	Block IPv6 internet access from the LAN. Devices use IPv4 where available. IPv6-only sites will not open.	禁止局域网通过 IPv6 访问外网。设备会尝试使用 IPv4，只有 IPv6 的网站将无法打开。	禁止區域網路透過 IPv6 連線至外網。裝置會嘗試使用 IPv4，只有 IPv6 的網站將無法開啟。
+ipv6ProxyHint	Route IPv6 traffic using the IPv4 rules. If the node passes the IPv6 check, proxied domains can return both IPv4 and IPv6 addresses. If the check fails, they return IPv4 addresses only.	IPv6 沿用 IPv4 的分流规则。节点通过 IPv6 检测后，走代理的域名可以同时返回 IPv4 和 IPv6 地址。检测未通过时，这些域名只返回 IPv4 地址。	IPv6 沿用 IPv4 的分流規則。節點通過 IPv6 檢測後，走代理的網域可以同時回傳 IPv4 和 IPv6 位址。檢測未通過時，這些網域只回傳 IPv4 位址。
 ipv6DirectHint	IPv6 goes around the proxy and the DNS rules. Sites can see your own address.	IPv6 会绕过代理和 DNS 规则，网站能看到你自己的地址。	IPv6 會繞過代理和 DNS 規則，網站能看到你自己的位址。
 ipv6TCP	TCP proxied, UDP blocked	已接管 TCP，禁止 UDP	已接管 TCP，禁止 UDP
-ipv6Node	Limited, no IPv6 at the node	受限，节点没有 IPv6	受限，節點沒有 IPv6
-ipv6Limited	Blocked, firmware cannot proxy it	已禁止，固件不支持代理 IPv6	已禁止，韌體不支援代理 IPv6
-ipv6Off	Not controlled, firmware lacks support	未接管，固件不支持	未接管，韌體不支援
+ipv6Node	Limited, node IPv6 check failed	受限，节点 IPv6 检测未通过	受限，節點 IPv6 檢測未通過
+ipv6Limited	Blocked, IPv6 proxy unavailable	已禁止，IPv6 代理不可用	已禁止，IPv6 代理無法使用
+ipv6Off	Disabled on the router	路由器未启用 IPv6	路由器未啟用 IPv6
+ipv6Unprotected	Unprotected	未受保护	未受保護
+ipv6Warning	IPv4 is active, but IPv6 traffic may bypass the proxy. Disable LAN IPv6 on the router until the firewall can protect it.	IPv4 仍在运行，但 IPv6 流量可能绕过代理。请先在路由器上关闭局域网 IPv6，待防火墙可用后再开启。	IPv4 仍在執行，但 IPv6 流量可能繞過代理。請先在路由器上關閉區域網路 IPv6，待防火牆可用後再開啟。
 boot	Start on boot	开机自动运行	開機自動執行
 delay	Delay after network is ready (s)	网络就绪后延迟启动（秒）	網路就緒後延遲啟動（秒）
 geo	Geo rules	Geo 规则库	Geo 規則庫
@@ -227,7 +229,7 @@ upgradeLost	Unable to read upgrade status. Reload to check before retrying.	暂�
 upgradeRestored	Upgrade failed. The previous version and service state were restored.	升级失败，已恢复原版本和原来的运行状态。	升級失敗，已恢復原版本和原來的執行狀態。
 requestLarge	Too much data for one request. Shorten the lists or links and try again.	本次提交的内容过长，请缩短列表或链接后重试。	本次提交的內容過長，請縮短清單或連結後重試。
 ipv6Auto	Automatic	自动	自動
-ipv6AutoHint	Check the firmware and node, then route IPv6 where possible. Block unsupported traffic. See General for the actual mode.	自动检测固件和节点，能分流的 IPv6 流量按规则处理，其余拦截。实际状态见常规页。	自動檢查韌體與節點，能分流的 IPv6 流量依規則處理，其餘攔截。實際狀態見一般頁面。
+ipv6AutoHint	Check the firmware and node automatically. Proxied domains can return both IPv4 and IPv6 addresses when IPv6 works. Otherwise IPv4 stays active. Check General for IPv6 protection status.	自动检测固件和节点。IPv6 可用时，走代理的域名可以同时返回 IPv4 和 IPv6 地址。IPv6 不可用时，IPv4 继续工作。请在常规页查看 IPv6 保护状态。	自動檢查韌體與節點。IPv6 可用時，走代理的網域可以同時回傳 IPv4 和 IPv6 位址。IPv6 無法使用時，IPv4 繼續運作。請在一般頁面查看 IPv6 保護狀態。
 ipv6Pending	Waiting for IPv6 rules	正在等待 IPv6 规则生效	正在等待 IPv6 規則生效
 ipv6Unavailable	Cannot apply IPv6 protection. Check firewall support or disable LAN IPv6 on the router.	无法启用 IPv6 保护，请检查防火墙支持或在路由器上关闭局域网 IPv6。	無法啟用 IPv6 保護，請檢查防火牆支援或在路由器上關閉區域網路 IPv6。
 clientPolicy	Networks and devices	网络与设备分流	網路與裝置分流

@@ -33,13 +33,20 @@ fi
 listen) [ -z "$NOSIX" ] || exit 1; : >table6; echo "$2 $(cat number6 2>/dev/null)" >lan6;;
 up) [ ! -e taken6 ] || { rm taken6; exit 4; }
     if [ "$3" = direct ]; then rm -f table6 lan6; else : >table6; fi
-    if [ -f unprotected ]; then echo off >ipv6; elif [ "$3" = auto ]; then echo node >ipv6; else echo "$3" >ipv6; fi;;
+    if [ -f unprotected ]; then rm -f lan6; echo unprotected >ipv6; elif [ "$3" = auto ] || [ "$3" = proxy ]; then
+        if [ -e lan6 ]; then
+            if [ -e node6 ]; then echo proxy >ipv6; else echo node >ipv6; fi
+        else echo block >ipv6; fi
+    else echo "$3" >ipv6; fi;;
+node) if [ -e lan6 ]; then
+        if [ "$2" = true ]; then touch node6; echo proxy >ipv6; else rm -f node6; echo node >ipv6; fi
+    fi;;
 down) rm -f table6 lan6 ipv6 lost6;;
 check) [ -e ipv6 ] && [ ! -e lost6 ];;
 ranges) [ ! -e stuck6 ] || { rm stuck6; exit 1; };;
 esac
 """,
-    'lib/control': 'if [ "$1" = lans ]; then echo "${LANS:-lan}"; exit 0; fi\n' + log + 'case "$1" in switch-done) [ ! -e failed ] && mv standby.pending standby;; switch-failed) rm -f standby.pending;; render) [ "${3-}" = tcp ] && DNS=tcp; echo "/rules true false 0 $DNS ${FAILOVER:-false} ${SIX:-direct}";; probe) exit "$PROBE";; probe6) [ ! -e no6 ];; esac\n',
+    'lib/control': 'if [ "$1" = lans ]; then echo "${LANS:-lan}"; exit 0; fi\n' + log + 'case "$1" in switch-done) [ ! -e failed ] && mv standby.pending standby;; switch-failed) rm -f standby.pending;; render) echo "$QLITE_DNS6" >mode6; [ "${3-}" = tcp ] && DNS=tcp; echo "/rules true false 0 $DNS ${FAILOVER:-false} ${SIX:-direct}";; probe) exit "$PROBE";; probe6) [ ! -e no6 ];; esac\n',
 }
 # Holds the real ports, so a core that is still running makes the next one fail.
 core = """#!/usr/bin/env python3
@@ -67,7 +74,7 @@ def late():
     keep.append(s)
 if os.path.exists('lan6'):
     # The address of the listeners has gone.
-    if os.path.exists('dead6'):
+    if os.path.exists('dead6') or (os.path.exists('deadDual') and os.environ.get('QLITE_DNS6') == 'dual'):
         raise SystemExit(1)
     threading.Thread(target=late, daemon=True).start()
 signal.pause()
@@ -144,7 +151,7 @@ def check(proc, state, events, case, wait, kill, during=None):
     assert proc.wait(10) == 0
     time.sleep(0.2)
     assert not shells(proc.pid), (case, 'background check still running')
-    assert not any((state / name).exists() for name in ('core.pid', 'lanlost', 'devices', 'clients', 'multi', 'standby.pending', 'relay', 'servers.json', 'pid', 'lan', 'dns', 'config.json', 'cn.nft', 'standby', 'again', 'api', 'outbounds.json', 'cn6.nft', 'lan6', 'table6', 'ipv6'))
+    assert not any((state / name).exists() for name in ('core.pid', 'recheck6', 'lanlost', 'devices', 'clients', 'multi', 'standby.pending', 'relay', 'servers.json', 'pid', 'lan', 'dns', 'config.json', 'cn.nft', 'standby', 'again', 'api', 'outbounds.json', 'cn6.nft', 'lan6', 'table6', 'ipv6'))
     return mode, [c for c in calls if 'down' not in c]
 
 
@@ -300,22 +307,71 @@ for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []
     if six_works():
         listen, up6 = 'firewall6 listen br-lan', 'firewall6 up br-lan {} true false'
         assert run('tcp', 0, six='block') == ('tcp', [listen, render, guard, 'xray', 'xray six', up, up6.format('block')])
-        assert run('tcp', 0, six='proxy') == ('tcp', [listen, render, guard, 'xray', 'xray six', up, up6.format('proxy'), 'control probe6', 'firewall6 node true'])
+        reload6 = [render, 'xray', 'xray six']
+        assert run('tcp', 0, six='proxy') == ('tcp', [listen, render, guard, 'xray', 'xray six', up, up6.format('proxy'), 'control probe6', 'firewall6 node true'] + reload6)
         # Without the guard there is nothing to ask, and the service runs all the same.
         assert run('tcp', 0, six='proxy', nosix='1') == ('tcp', [listen, render, guard, 'xray', up, up6.format('proxy')])
         # No name uses the proxy, so nobody needs the node.
-        assert run('off', 0, six='proxy')[1][-2:] == [up6.format('proxy'), 'firewall6 node true']
+        assert run('off', 0, six='proxy')[1][-5:] == [up6.format('proxy'), 'firewall6 node true'] + reload6
 
         def touch(*names):
             def before(root):
                 for name in names:
                     (root / 'state' / name).touch()
             return before
-        assert run('tcp', 0, six='auto', before=touch('no6'))[1][-2:] == ['control probe6', 'firewall6 node false']
+        assert run('tcp', 0, six='auto', before=touch('no6'))[1][-5:] == ['control probe6', 'firewall6 node false'] + reload6
         if Path('/proc/net/if_inet6').exists():
-            assert run('tcp', 0, six='auto', before=touch('unprotected'))[0] == 'ipv6Unavailable'
+            def unsafe(root):
+                state = root / 'state'
+                assert (state / 'ipv6').read_text().strip() == 'unprotected'
+                assert not (state / 'lan6').exists()
+                assert (state / 'mode6').read_text().strip() == 'v4'
+            assert run('tcp', 0, six='auto', before=touch('unprotected'), during=unsafe)[0] == 'tcp'
+
+        def steady(root):
+            state = root / 'state'
+            assert (state / 'mode6').read_text().strip() == 'dual'
+            starts = (root / 'log').read_text().splitlines().count('xray')
+            (state / 'recheck6').touch()
+            os.kill(int((state / 'pid').read_text()), signal.SIGUSR1)
+            for _ in range(50):
+                if (root / 'log').read_text().count('firewall6 node true') >= 2:
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError('missed IPv6 recheck')
+            time.sleep(0.4)
+            assert (root / 'log').read_text().splitlines().count('xray') == starts
+        assert run('udp', 1, six='auto', during=steady) == ('tcp-after-probe', [
+            listen, render, guard, 'xray', 'xray six', 'control probe', render + ' tcp', 'xray', 'xray six',
+            up, up6.format('auto'), 'control probe6', 'firewall6 node true', render + ' tcp',
+            'xray', 'xray six', 'control probe6', 'firewall6 node true'])
         # A core that cannot have the listeners starts once more without them.
         assert run('tcp', 0, six='proxy', before=touch('dead6')) == ('tcp', [listen, render, guard, 'xray', render, 'xray', up, up6.format('proxy')])
+        def check_block(root):
+            state = root / 'state'
+            assert not (state / 'lan6').exists() and (state / 'ipv6').read_text().strip() == 'block'
+            assert (state / 'mode6').read_text().strip() == 'v4'
+        assert run('tcp', 0, six='auto', before=touch('deadDual'), during=check_block)[0] == 'tcp'
+
+        def lost_during_recheck(root):
+            state = root / 'state'
+            pid = (state / 'child.pid').read_text()
+            for name in ('nolan', 'no6', 'recheck6'):
+                (state / name).touch()
+            parent = int((state / 'pid').read_text())
+            os.kill(parent, signal.SIGUSR1)
+            time.sleep(1)
+            assert (state / 'recheck6').exists() and (state / 'child.pid').read_text() == pid
+            (state / 'nolan').unlink()
+            os.kill(parent, signal.SIGUSR1)
+            for _ in range(100):
+                time.sleep(0.1)
+                if (state / 'child.pid').read_text() != pid and (state / 'status').read_text().strip() == 'running':
+                    break
+            assert (state / 'mode6').read_text().strip() == 'local' and not (state / 'recheck6').exists()
+        assert run('tcp', 0, six='auto', during=lost_during_recheck)[0] == 'tcp'
+
         # If the rules could not be set, the background check does it, also on Lite.
         for full in (True, False):
             assert run('tcp', 0, six='block', full=full, before=touch('taken6'), wait=8)[1][-3:] == [up6.format('block'), listen, up6.format('block')], full
@@ -340,7 +396,7 @@ for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []
             lost(root)
             time.sleep(9)
         got = run('tcp', 0, six='proxy', during=replaced)[1]
-        assert got[-7:] == [render, 'firewall6 node false', 'firewall6 ranges', 'xray', 'xray six', 'control probe6', 'firewall6 node true'] and got.count('xray') == 2, got
+        assert got[-10:] == [render, 'firewall6 node false', 'firewall6 ranges', 'xray', 'xray six', 'control probe6', 'firewall6 node true'] + reload6 and got.count('xray') == 4, got
         # Without a LAN a new core could not start, so the old one stays until it is back.
         def outage(root):
             state, before = root / 'state', (root / 'log').read_text()
@@ -351,14 +407,14 @@ for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []
             assert (root / 'log').read_text() == before and (state / 'status').read_text() == 'running\n'
             (state / 'again').touch()
             time.sleep(8)
-            assert (root / 'log').read_text().split('\n').count('xray') == 1 and (state / 'status').read_text() == 'starting\n'
+            assert (root / 'log').read_text().split('\n').count('xray') == 2 and (state / 'status').read_text() == 'starting\n'
             (state / 'nolan').unlink()
             time.sleep(12)
             assert (state / 'status').read_text() == 'running\n'
         got = run('tcp', 0, six='proxy', during=outage)[1]
-        assert got.count('xray') == 2 and got.count(listen) == 2 and got[-1] == 'firewall6 node true', got
+        assert got.count('xray') == 4 and got.count(listen) == 2 and got[-4:] == ['firewall6 node true'] + reload6, got
         # A node that failed the first test gets another one later.
-        assert 'control follow6' in run('tcp', 0, six='node', updates=True, wait=7)[1]
+        assert 'control follow6' in run('tcp', 0, six='auto', updates=True, wait=7)[1]
 
         # The next start of the core asks again. An old list that stays ends IPv6 for now.
         def next6(**files):
@@ -371,7 +427,7 @@ for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []
             calls = []
             run('tcp', 0, six='proxy', during=during)
             return calls
-        assert next6(no6=1) == [render, 'firewall6 node false', 'firewall6 ranges', 'xray', 'xray six', 'control probe6', 'firewall6 node false']
+        assert next6(no6=1) == [render, 'firewall6 node false', 'firewall6 ranges', 'xray', 'xray six', 'control probe6', 'firewall6 node false'] + reload6
         assert next6(stuck6=1) == [render, 'firewall6 node false', 'firewall6 ranges', 'firewall6 down', render, up6.format('proxy'), 'xray']
     # Switch state becomes visible only after the new child listens.
     def pending(root):

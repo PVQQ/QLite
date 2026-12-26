@@ -3,8 +3,6 @@ package main
 import (
 	"io"
 	"net"
-	"os/exec"
-	"strconv"
 	"time"
 )
 
@@ -12,7 +10,7 @@ import (
 // words. Empty means that there are none.
 func ipv6State() string {
 	switch v := text(runtimeDir + "/ipv6"); v {
-	case "direct", "block", "tcp", "proxy", "node", "off":
+	case "direct", "block", "tcp", "proxy", "node", "off", "unprotected":
 		return v
 	}
 	return ""
@@ -20,18 +18,15 @@ func ipv6State() string {
 
 var answersIPv6 = func() bool { return tcpDNSAnswers("127.0.0.1:19535", 2, 4*time.Second) }
 
-// followIPv6 changes the rules if another node came into use without a new start, or
-// if the node can do more by now.
+// Only the supervisor touches firewall state. This also serializes probes
+// with a core replacement, so late results cannot open a different node.
+var checkIPv6 = func() error { return signalService("recheck6") }
+
 func followIPv6() {
 	switch ipv6State() {
 	case "tcp", "proxy", "node":
-		// Without any proxied traffic it does not matter what the node can do.
-		openIPv6(text(runtimeDir+"/dns") == "off" || answersIPv6())
+		_ = checkIPv6()
 	}
-}
-
-var openIPv6 = func(on bool) {
-	_ = exec.Command(bundle+"/firewall6", "node", strconv.FormatBool(on)).Run()
 }
 
 // tcpDNSAnswers reports whether a DNS server behind endpoint replies over TCP. A

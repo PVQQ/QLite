@@ -19,7 +19,8 @@ func TestServiceStates(t *testing.T) {
 		t.Fatal(err, err2)
 	}
 	found := map[string]bool{}
-	for _, m := range regexp.MustCompile(`\b(?:fail |status |why=)([a-z][a-zA-Z0-9]*)\b`).FindAllStringSubmatch(string(run), -1) {
+	code := regexp.MustCompile(`(?m)^[ \t]*#.*$`).ReplaceAllString(string(run), "")
+	for _, m := range regexp.MustCompile(`\b(?:fail |status |why=)([a-z][a-zA-Z0-9]*)\b`).FindAllStringSubmatch(code, -1) {
 		found[m[1]] = true
 	}
 	if !found["running"] || !found["tproxy"] || !found["bridge"] || len(found) < 9 {
@@ -57,7 +58,7 @@ func TestRenderedQUIC(t *testing.T) {
 		os.Stdout = old
 		w.Close()
 		out, _ := io.ReadAll(r)
-		if f := strings.Fields(string(out)); err != nil || len(f) != 7 || f[6] != "block" || f[2] != map[bool]string{false: "direct", true: "true"}[udp] {
+		if f := strings.Fields(string(out)); err != nil || len(f) != 7 || f[6] != "auto" || f[2] != map[bool]string{false: "direct", true: "true"}[udp] {
 			t.Fatal(udp, string(out), err)
 		}
 		if want := fmt.Sprintf(" quic=%t ", udp); !strings.Contains(report(s), want) {

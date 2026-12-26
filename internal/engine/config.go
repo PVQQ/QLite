@@ -55,7 +55,8 @@ func (s *Settings) Upgrade() {
 		s.Fetch, s.Hour = "auto", Defaults().Hour
 	}
 	if s.IPv6 == "" {
-		s.IPv6 = Defaults().IPv6
+		// Before the IPv6 field existed, upgrades always selected block.
+		s.IPv6 = "block"
 	}
 }
 
@@ -66,9 +67,9 @@ var Full = true
 // proxied QUIC packet is encrypted again. In tests that took more than ten times
 // the processor time for each byte.
 //
-// IPv6 starts blocked, because it would go around the proxy, and with it the DNS rules.
+// Only fresh installations opt into automatic IPv6 handling.
 func Defaults() Settings {
-	return Settings{Mode: "split", Local: "223.5.5.5", Remote: "1.1.1.1", Default: "proxy", IPv6: "block", UDP: true, Delay: 10, Fetch: "auto", Hour: 4}
+	return Settings{Mode: "split", Local: "223.5.5.5", Remote: "1.1.1.1", Default: "proxy", IPv6: "auto", UDP: true, Delay: 10, Fetch: "auto", Hour: 4}
 }
 
 type Profile struct {

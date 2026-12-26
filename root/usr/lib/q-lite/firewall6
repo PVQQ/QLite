@@ -2,12 +2,13 @@
 # The IPv6 rules. They are apart from the IPv4 ones in "firewall", so firmware that
 # lacks something here keeps a working proxy. In the state folder:
 #   lan6    the LAN device and its number, while Xray may listen for IPv6
-#   table6  empty for nft, or the LAN device for ip6tables
-#   udp6    the same for TPROXY
+#   table6  empty for nft, or the list of LAN devices for ip6tables
+#   udp6    empty for nft, or one device for ip6tables TPROXY
 #   busy6   a line for each time in a row that ip6tables was busy
 #   node6   true if the server of the node has IPv6
-#   ipv6    what the rules do: direct, block, tcp, proxy, node or off. With node,
-#           the server lacks IPv6. With off, the firmware has no way to block it.
+#   ipv6    direct, block, tcp, proxy, node, off or unprotected. With node,
+#           the server lacks IPv6. With off, IPv6 is absent on the system.
+#           Unprotected means IPv6 could go around the proxy.
 #           While the service runs, a missing file means that the rules are not done.
 set -eu
 d=/var/run/q-lite
@@ -21,11 +22,17 @@ near='::/127, fc00::/7, fe80::/10, ff00::/8'
 flt() { ip6tables -w 3 -t filter "$@"; }
 mangle() { ip6tables -w 3 -t mangle "$@"; }
 rules() { nft -f - 2>/dev/null; }
-# Remove a chain and the rule that leads to it. A busy ip6tables gives 4.
+# Remove the references before removing a chain shared by several LANs.
 remove() {
     c=$1; shift
     flt -S "$c" >/dev/null 2>&1 || case "$?" in 1|2|3|127) return 0;; *) return 1;; esac
-    flt -D "$@" -j "$c" 2>/dev/null || :
+    for link in "$@"; do
+        if [ "$c" = Q_LITE_V6 ]; then
+            flt -D FORWARD -i "$link" ! -o "$link" -j "$c" 2>/dev/null || :
+        else
+            flt -D INPUT -i "$link" -j "$c" 2>/dev/null || :
+        fi
+    done
     flt -F "$c" 2>/dev/null && flt -X "$c" 2>/dev/null
 }
 tproxy() { mangle "$1" PREROUTING -i "$2" -p udp -m mark --mark "$mark" -j TPROXY --on-ip "$own" --on-port 19534 --tproxy-mark "$mark"; }
@@ -34,25 +41,30 @@ gone() { "$@" 2>/dev/null && return 1; [ "$?" -le 2 ]; }
 # The files name what is still in place, so keep them until it is gone.
 down() {
     kept=''
+    # Withdraw the listener address before removing its input guard, even
+    # if an unrelated ip6tables lock delays cleanup of the UDP hook.
+    if [ -f "$d/lan6" ]; then
+        if ! ip -6 addr del "$own/128" dev lo 2>/dev/null &&
+           grep -q "^$own_hex " /proc/net/if_inet6 2>/dev/null; then return 1; fi
+        # A busy UDP hook may postpone the rest. Never relaunch a core
+        # bound to an address that has already been withdrawn.
+        rm -f "$d/lan6"
+    fi
     if [ -f "$d/udp6" ]; then
-        dev=$(cat "$d/udp6")
-        # If ip6tables is busy, leave everything as it is, so that nothing gets out.
-        [ -z "$dev" ] || tproxy -D "$dev" 2>/dev/null || gone tproxy -C "$dev" || return 1
+        link=$(cat "$d/udp6")
+        # If ip6tables is busy, keep the policy route until a later attempt.
+        [ -z "$link" ] || tproxy -D "$link" 2>/dev/null || gone tproxy -C "$link" || return 1
         ip -6 rule del pref 109 fwmark "$mark" lookup "$table" 2>/dev/null || :
         ip -6 route del local ::/0 dev lo table "$table" 2>/dev/null || :
         rm -f "$d/udp6"
     fi
     if [ -s "$d/table6" ]; then
-        dev=$(cat "$d/table6")
-        if remove Q_LITE_V6 FORWARD -i "$dev" ! -o "$dev" && remove Q_LITE_DNS6 INPUT -i "$dev"; then rm -f "$d/table6"
+        links=$(cat "$d/table6")
+        if remove Q_LITE_V6 $links && remove Q_LITE_DNS6 $links; then rm -f "$d/table6"
         else kept=1; fi
     elif [ -f "$d/table6" ]; then
         if nft delete table ip6 q_lite 2>/dev/null || ! nft list table ip6 q_lite >/dev/null 2>&1; then rm -f "$d/table6"
         else kept=1; fi
-    fi
-    if [ -f "$d/lan6" ]; then
-        ip -6 addr del "$own/128" dev lo 2>/dev/null || :
-        rm -f "$d/lan6"
     fi
     rm -f "$d/ipv6"
     [ -z "$kept" ]
@@ -68,18 +80,28 @@ bridged() {
     done
     return 1
 }
+# A flush may leave a table or a base chain in place but remove the guard.
+guarded() { nft list chain ip6 q_lite input 2>/dev/null | grep -Fq "$own drop"; }
 # A restart of the network can take the address away or replace the LAN device.
 check() {
-    [ -f "$d/ipv6" ] || return 1
+    case "$(cat "$d/ipv6" 2>/dev/null || :)" in
+        direct) return 0;;
+        off) [ ! -e /proc/net/if_inet6 ]; return;;
+        block|proxy|tcp|node) [ -f "$d/table6" ] || return 1;;
+        *) return 1;;
+    esac
     if [ -s "$d/lan6" ]; then
+        guarded || return 1
         read -r dev index <"$d/lan6"
         if [ "$(cat "/sys/class/net/$dev/ifindex" 2>/dev/null || :)" != "$index" ] || ! grep -q "^$own_hex " /proc/net/if_inet6 2>/dev/null || bridged "$dev"; then return 1; fi
     fi
     if [ -s "$d/table6" ]; then
-        dev=$(cat "$d/table6")
-        if gone flt -C FORWARD -i "$dev" ! -o "$dev" -j Q_LITE_V6 || gone flt -C INPUT -i "$dev" -j Q_LITE_DNS6; then return 1; fi
-    elif [ -f "$d/table6" ] && list=$(nft -t list tables 2>/dev/null); then
-        case "$list" in *'table ip6 q_lite'*) ;; *) return 1;; esac
+        command -v ip6tables >/dev/null || return 1
+        for link in $(cat "$d/table6"); do
+            if gone flt -C FORWARD -i "$link" ! -o "$link" -j Q_LITE_V6 || gone flt -C INPUT -i "$link" -j Q_LITE_DNS6; then return 1; fi
+        done
+    else
+        nft list chain ip6 q_lite forward 2>/dev/null | grep -Fq "$own drop" || return 1
     fi
     if [ -f "$d/udp6" ]; then
         ip -6 rule show | grep -Eq '^109:.*fwmark 0x40000000(/0x40000000)? (lookup|table) 19534([[:space:]]|$)' || return 1
@@ -90,6 +112,7 @@ check() {
 # What the listeners need. The guard comes with the address, so that only packets
 # from our own rules ever reach them.
 listen() {
+    [ -e /proc/net/if_inet6 ] && [ ! -e "$d/table6" ] || return 1
     index=$(cat "/sys/class/net/$dev/ifindex" 2>/dev/null) || return 1
     for each in $devices; do
         if bridged "$each"; then return 1; fi
@@ -114,8 +137,10 @@ table ip6 q_lite {
  }
 }
 NFT
-    echo "$dev $index" >"$d/lan6"
-    if ip -6 addr add "$own/128" dev lo 2>/dev/null; then return 0; fi
+    if ip -6 addr add "$own/128" dev lo 2>/dev/null; then
+        echo "$dev $index" >"$d/lan6"
+        return 0
+    fi
     down
     return 1
 }
@@ -248,14 +273,21 @@ node() {
 old() {
     command -v ip6tables >/dev/null || return 1
     if flt -S Q_LITE_V6 >/dev/null 2>&1 || flt -S Q_LITE_DNS6 >/dev/null 2>&1; then return 1; fi
-    echo "$dev" >"$d/table6"
+    echo "$devices" >"$d/table6"
     refuse() { c=$1 with=$2; shift 2; flt -A "$c" "$@" -j REJECT --reject-with "$with" 2>/dev/null || flt -A "$c" "$@" -j DROP; }
-    flt -N Q_LITE_V6 && flt -N Q_LITE_DNS6 &&
+    flt -N Q_LITE_V6 && flt -N Q_LITE_DNS6 || return $?
+    if [ -f "$d/multi" ]; then
+        for link in $devices; do flt -A Q_LITE_V6 -o "$link" -j RETURN || return $?; done
+    fi
+    {
        { flt -A Q_LITE_V6 -m conntrack --ctdir REPLY -j RETURN || :; } &&
        flt -A Q_LITE_V6 -d fc00::/7 -j RETURN && flt -A Q_LITE_V6 -d fe80::/10 -j RETURN && flt -A Q_LITE_V6 -d ff00::/8 -j RETURN &&
        refuse Q_LITE_V6 tcp-reset -p tcp && refuse Q_LITE_V6 icmp6-adm-prohibited &&
-       refuse Q_LITE_DNS6 icmp6-port-unreachable -p udp --dport 53 && refuse Q_LITE_DNS6 icmp6-port-unreachable -p tcp --dport 53 &&
-       flt -I FORWARD 1 -i "$dev" ! -o "$dev" -j Q_LITE_V6 && flt -I INPUT 1 -i "$dev" -j Q_LITE_DNS6
+       refuse Q_LITE_DNS6 icmp6-port-unreachable -p udp --dport 53 && refuse Q_LITE_DNS6 icmp6-port-unreachable -p tcp --dport 53
+    } || return $?
+    for link in $devices; do
+        flt -I FORWARD 1 -i "$link" ! -o "$link" -j Q_LITE_V6 && flt -I INPUT 1 -i "$link" -j Q_LITE_DNS6 || return $?
+    done
 } 2>/dev/null
 
 case "$1" in
@@ -292,10 +324,17 @@ if [ "$mode" = direct ]; then
     echo direct >"$d/ipv6"
     exit 0
 fi
+if [ ! -e /proc/net/if_inet6 ]; then
+    down || exit 1
+    echo off >"$d/ipv6"
+    exit 0
+fi
 block() {
     command -v nft >/dev/null || return 1
-    # Without the listeners the table is not there yet.
-    if [ ! -f "$d/lan6" ] && nft list table ip6 q_lite >/dev/null 2>&1; then return 1; fi
+    # The table might have been flushed between listen and up. Do not
+    # recreate just the forwarding rules with the listeners left exposed.
+    if [ -s "$d/lan6" ]; then guarded || return 1
+    elif nft list table ip6 q_lite >/dev/null 2>&1; then return 1; fi
     : >"$d/table6"
     forward 'reject with tcp reset' 'reject with icmpv6 type admin-prohibited' || forward drop drop || return 1
     if [ -f "$d/lan6" ] && take_dns; then return 0; fi
@@ -303,10 +342,6 @@ block() {
 }
 if ! block; then
     down || exit 1
-    if [ ! -e /proc/net/if_inet6 ]; then echo off >"$d/ipv6"; exit 0; fi
-    # The ip6tables fallback protects only one LAN. Never present that as
-    # protection of the entire selected set.
-    [ ! -f "$d/multi" ] || exit 45
     code=0
     old || code=$?
     if [ "$code" = 0 ]; then rm -f "$d/busy6"; echo block >"$d/ipv6"; exit 0; fi
@@ -317,9 +352,13 @@ if ! block; then
         echo >>"$d/busy6"
         [ "$(wc -l <"$d/busy6")" -ge 6 ] || exit 4
     fi
-    echo off >"$d/ipv6"
+    # No partial success. Only use "block" when every selected LAN was
+    # covered. Automatic mode keeps the IPv4 rules and retries in check.
+    [ "$mode" = auto ] || [ ! -f "$d/multi" ] || exit 45
+    echo unprotected >"$d/ipv6"
     exit 0
 fi
+rm -f "$d/busy6"
 echo block >"$d/ipv6"
 if { [ "$mode" = proxy ] || [ "$mode" = auto ]; } && [ -f "$d/lan6" ] && take_tcp; then
     echo node >"$d/ipv6"

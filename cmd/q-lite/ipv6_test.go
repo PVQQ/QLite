@@ -46,9 +46,9 @@ func TestRenderIPv6(t *testing.T) {
 
 func TestIPv6Report(t *testing.T) {
 	s := testState(t)
-	for file, want := range map[string]string{"proxy\n": "proxy", "node": "node", "": "none", "2001:db8::1": "none"} {
+	for file, want := range map[string]string{"unprotected": "unprotected", "proxy\n": "proxy", "node": "node", "": "none", "2001:db8::1": "none"} {
 		atomic(runtimeDir+"/ipv6", []byte(file))
-		if !strings.Contains(report(s), "\nipv6=block ipv6_rules="+want+"\n") {
+		if !strings.Contains(report(s), "\nipv6=auto ipv6_rules="+want+"\n") {
 			t.Fatal(file, report(s))
 		}
 	}
@@ -95,37 +95,45 @@ func TestIPv6Probe(t *testing.T) {
 	}
 }
 
-func TestFollowIPv6WithoutProxy(t *testing.T) {
-	testState(t)
-	oldAnswers, oldOpen := answersIPv6, openIPv6
-	t.Cleanup(func() { answersIPv6, openIPv6 = oldAnswers, oldOpen })
-	answersIPv6 = func() bool { return false }
-	for dns, want := range map[string]bool{"off": true, "udp": false} {
-		var got bool
-		openIPv6 = func(on bool) { got = on }
-		atomic(runtimeDir+"/ipv6", []byte("node"))
-		atomic(runtimeDir+"/dns", []byte(dns))
-		if followIPv6(); got != want {
-			t.Fatal(dns, got)
-		}
-	}
-}
-
 // Going back to the chosen node keeps the core, so the rules have to follow here.
 func TestFailbackFollowsIPv6(t *testing.T) {
-	oldAnswers, oldOpen := answersIPv6, openIPv6
-	t.Cleanup(func() { answersIPv6, openIPv6 = oldAnswers, oldOpen })
-	for state, want := range map[string]string{"proxy": "true", "node": "true", "tcp": "false", "block": "", "direct": "", "": ""} {
+	oldCheck := checkIPv6
+	t.Cleanup(func() { checkIPv6 = oldCheck })
+	for state, want := range map[string]bool{"proxy": true, "node": true, "tcp": true, "block": false, "direct": false, "off": false, "unprotected": false, "": false} {
 		f := failoverState(t, 2)
-		got := ""
-		answersIPv6 = func() bool { return state != "tcp" }
-		openIPv6 = func(on bool) { got += map[bool]string{true: "true", false: "false"}[on] }
+		got := false
+		checkIPv6 = func() error { got = true; return nil }
 		atomic(runtimeDir+"/ipv6", []byte(state))
 		(Standby{Node: f.Groups[0].Nodes[1], Steady: maxSteady}).save()
 		s, _ := read()
 		f.up = map[string]bool{s.Profile.Node.Name: true}
 		if err := s.comeBack(text(runtimeDir+"/pid"), readStandby()); err != nil || got != want {
 			t.Fatal(state, got, err)
+		}
+	}
+}
+
+func TestDNSChangePreservesPendingGeo(t *testing.T) {
+	s := testState(t)
+	s.Geo = "b"
+	if save(s) != nil {
+		t.Fatal("store")
+	}
+	files := map[string]string{"geo": "a:active:site", "cn6.nft": "active6", "cn.nft": "active4", "lan6": "br-lan 7"}
+	for path, value := range files {
+		if atomic(runtimeDir+"/"+path, []byte(value)) != nil {
+			t.Fatal(path)
+		}
+	}
+	t.Setenv("QLITE_DNS_ONLY", "1")
+	t.Setenv("QLITE_DNS6", "dual")
+	raw, args := rendered(t)
+	if args[0] != home+"/geo-a" || !strings.Contains(raw, `"queryStrategy":"UseIP"`) {
+		t.Fatal("wrong assets or DNS strategy", args)
+	}
+	for path, value := range files {
+		if text(runtimeDir+"/"+path) != value {
+			t.Fatal("lost active GEO marker or rules", path)
 		}
 	}
 }

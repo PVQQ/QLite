@@ -51,10 +51,10 @@ finish() {
     "$dir/firewall6" down || :
     "$dir/firewall" down || :
     [ ! -f standby.pending ] || "$dir/control" switch-failed || :
-    rm -f devices clients multi rebind lanlost core.pid standby.pending config.json pid lan cn.nft cn.keep cn6.nft node6 busy6 dns standby again api api.lock relay relay.lock servers.json outbounds.json
+    rm -f devices clients multi rebind lanlost recheck6 core.pid standby.pending config.json pid lan cn.nft cn.keep cn6.nft node6 busy6 dns standby again api api.lock relay relay.lock servers.json outbounds.json
 }
 # A service that was killed may have left these. Every start uses the chosen node.
-rm -f devices clients multi rebind lanlost core.pid standby.pending standby again outbounds.json lan node6 busy6 servers.json
+rm -f devices clients multi rebind lanlost recheck6 core.pid standby.pending standby again outbounds.json lan node6 busy6 servers.json
 echo $$ >pid
 trap finish EXIT
 trap 'status off; exit 0' TERM INT
@@ -130,6 +130,8 @@ rebind() {
     exec "$0" manual
 }
 render() {
+    # Never carry the old node's AAAA permission across a switch.
+    export QLITE_DNS6=v4
     opts=$("$dir/control" render "$addr") || fail config
     set -- $opts
     [ "$#" -eq 7 ] || fail config
@@ -139,30 +141,30 @@ render() {
 # The config has listeners for IPv6 only if they are guarded by now.
 "$dir/firewall6" listen "$dev" || :
 render
-# Auto requires either proxying or an active refusal. If even refusal is
-# impossible, never report that automatic protection is running.
+# No IPv6 protection is a distinct, visible failure. Keep the IPv4
+# firewall and resolver in service even on firmware without IPv6 tools.
+unprotected() {
+    if [ -e /proc/net/if_inet6 ]; then echo unprotected >ipv6; else echo off >ipv6; fi
+}
 up6() {
-    tries=0
-    while :; do
-        code=0
-        "$dir/firewall6" up "$dev" "$ipv6" "$udp" "$quic" || code=$?
-        [ "$code" != 45 ] || fail policy
-        [ "$ipv6" = auto ] || return 0
-        if [ "$code" = 0 ]; then
-            case "$(cat ipv6 2>/dev/null || :)" in block|tcp|proxy|node) return 0;; esac
-            [ -e /proc/net/if_inet6 ] || return 0
-        fi
-        tries=$((tries+1))
-        [ "$code" = 4 ] && [ "$tries" -lt 6 ] || fail ipv6Unavailable
-        sleep 1
-    done
+    code=0
+    "$dir/firewall6" up "$dev" "$ipv6" "$udp" "$quic" || code=$?
+    [ "$code" != 45 ] || fail policy
+    if [ "$code" != 0 ] && [ "$ipv6" = auto ]; then
+        "$dir/firewall6" down || :
+        unprotected
+    fi
 }
 # Clients would wait for a server without IPv6, so ask before it gets anything.
 ask6() {
     { [ "$ipv6" = proxy ] || [ "$ipv6" = auto ]; } && [ -s lan6 ] || return 0
     has=false
     if [ "$dns" = off ] || "$dir/control" probe6; then has=true; fi
-    "$dir/firewall6" node "$has" || :
+    if ! "$dir/firewall6" node "$has"; then
+        # Do not advertise AAAA based on a stale open marker.
+        "$dir/firewall6" down || :
+        unprotected
+    fi
 }
 # The sockets for IPv4 outlive a LAN that goes away for a while. New ones need it.
 lan_ready() { ip -4 addr show dev "$dev" 2>/dev/null | grep -q "inet $addr/"; }
@@ -171,11 +173,20 @@ lan_ready() { ip -4 addr show dev "$dev" 2>/dev/null | grep -q "inet $addr/"; }
 restore6() {
     if "$dir/firewall6" check || ! lan_ready; then return 0; fi
     was=$(cat lan6 2>/dev/null || :)
-    "$dir/firewall6" down || return 0
-    # Only a core that was started with the listeners has them.
-    [ -z "$was" ] || "$dir/firewall6" listen "$dev" || :
+    previous=$(cat ipv6 2>/dev/null || :)
+    if ! "$dir/firewall6" down; then
+        unprotected
+        return 0
+    fi
+    if [ -n "$was" ] || [ "$previous" = unprotected ] || [ "$previous" = off ]; then
+        "$dir/firewall6" listen "$dev" || :
+    fi
+    if [ -s lan6 ] && [ "$(cat lan6)" != "$was" ]; then
+        # A previous node's success cannot enable newly bound listeners.
+        rm -f node6
+        : >again
+    fi
     up6
-    if [ -s lan6 ] && [ "$(cat lan6)" != "$was" ]; then : >again; fi
 }
 if [ "$1" = boot ]; then
     while [ "$delay" -gt 0 ]; do sleep 1; delay=$((delay-1)); done
@@ -218,10 +229,12 @@ launch() {
             # The address may have gone since the config was written. The rest of the
             # service has to start all the same.
             "$dir/firewall6" down || :
+            export QLITE_DNS6=v4
             rm -f lan6 ipv6
-            # The file lan says that the service handles traffic already.
-            [ ! -f lan ] || up6
-            "$dir/control" render "$addr" $tcp >/dev/null || fail config
+            # This may be the DNS reload during initial startup. The
+            # published LAN status does not exist yet but IPv4 is active.
+            [ -z "$captured" ] || up6
+            QLITE_DNS_ONLY=1 "$dir/control" render "$addr" $tcp >/dev/null || fail config
             rm -f cn.nft
             launch
             return
@@ -253,6 +266,32 @@ bring_up() {
     fi
     echo "$dns" >dns
 }
+# The resolver strategy is static in Xray. Apply a change with the
+# interception rules still in place and discard the former DNS cache.
+# No change in capabilities means no restart or dropped connections.
+sync_dns6() {
+    next=v4
+    if [ -s lan6 ]; then
+        case "$(cat ipv6 2>/dev/null || :)" in
+            tcp|proxy) next=dual ;;
+            node) next=local ;;
+        esac
+    fi
+    if [ "$QLITE_DNS6" = "$next" ] && { [ -z "$six" ] || [ -s lan6 ]; }; then return 0; fi
+    # A probe can outlive the current LAN address. Never stop a working
+    # IPv4 core until the address is available for its replacement.
+    if ! lan_ready; then : >recheck6; return 0; fi
+    # Preserve the active GEO snapshot and UDP-to-TCP fallback.
+    QLITE_DNS_ONLY=1 QLITE_DNS6="$next" "$dir/control" render "$addr" $tcp >/dev/null || fail config
+    if ! lan_ready; then : >recheck6; return 0; fi
+    export QLITE_DNS6="$next"
+    prior=$(cat status 2>/dev/null || :)
+    [ "$prior" != running ] || status starting
+    stop_core
+    launch
+    [ "$prior" != running ] || status running
+}
+captured=''
 bring_up
 takeover() {
     "$dir/firewall" up "$dev" "$addr" "$udp" "$quic" || {
@@ -262,12 +301,21 @@ takeover() {
 }
 why=firewall
 takeover || fail "$why"
+captured=1
 up6
 ask6
+sync_dns6
 # fw3 on old firmware clears every iptables table when it restarts, and stopping fw4
 # deletes every nft table. Traffic would go out directly while the page still says running.
 restore() {
     restore6
+    if [ ! -f again ] && lan_ready; then
+        if [ -f recheck6 ]; then
+            rm -f recheck6
+            ask6
+        fi
+        [ -f again ] || sync_dns6
+    fi
     if "$dir/firewall" check; then return 0; fi
     n=0
     until why=firewall; "$dir/firewall" down && { cp cn.keep cn.nft 2>/dev/null || :; } &&
@@ -333,6 +381,7 @@ relaunch() {
     bring_up
     [ -f ipv6 ] || up6
     ask6
+    sync_dns6
     [ ! -f standby.pending ] || "$dir/control" switch-done || fail core
     status running
 }
@@ -357,7 +406,7 @@ alive() { kill -0 "$$" 2>/dev/null && [ "$(cat pid 2>/dev/null)" = "$$" ]; }
           losses=$((losses+1))
           if [ "$reason" = 2 ] || [ "$losses" -ge 6 ]; then : >lanlost; fi
       fi
-      if [ -f lanlost ] || [ -f rebind ] || [ -f again ] || ! "$dir/firewall6" check || ! "$dir/firewall" check; then kill -USR1 "$$" || exit; fi
+      if [ -f lanlost ] || [ -f rebind ] || [ -f again ] || [ -f recheck6 ] || ! "$dir/firewall6" check || ! "$dir/firewall" check; then kill -USR1 "$$" || exit; fi
       # Subscriptions and rules that are due. Go does not know the zone in /etc/TZ.
       # Not as a child of this loop: its end would cut the sleep of BusyBox short.
       n=$((n+step))
@@ -365,7 +414,7 @@ alive() { kill -0 "$$" 2>/dev/null && [ "$(cat pid 2>/dev/null)" = "$$" ]; }
           n=0
           [ -z "$full" ] || ( "$dir/control" auto "$(date +%z)" & )
           # The node may only have been down for a moment.
-          { [ "$ipv6" != auto ] && [ "$(cat ipv6 2>/dev/null)" != node ]; } || ( "$dir/control" follow6 & )
+          case "$ipv6" in auto|proxy) ( "$dir/control" follow6 & ) ;; esac
       fi
   done ) &
 watcher=$!
@@ -399,4 +448,7 @@ while :; do
     [ ! -f lanlost ] || fail lan
     [ ! -f rebind ] || rebind
     restore
+    # If the firewall just acquired a different LAN binding, do not
+    # wait another polling interval to bind the new sockets.
+    while [ -f again ]; do relaunch; done
 done

@@ -435,6 +435,12 @@ func render(lan string, tcpDNS bool) error {
 	if e != nil {
 		return e
 	}
+	// A probe can change the DNS families while a downloaded GEO update
+	// is still waiting for Apply. Keep all active files and markers together.
+	dnsOnly := os.Getenv("QLITE_DNS_ONLY") == "1"
+	if dnsOnly {
+		s.Geo, _, _ = strings.Cut(text(runtimeDir+"/geo"), ":")
+	}
 	s.Profile.Settings.DNSTCP = s.Profile.Settings.DNSTCP || tcpDNS
 	c, e := engine.Config(s.forRender(), lan, s.servers(time.Now()), runtimeDir+"/relay")
 	if e != nil {
@@ -442,7 +448,7 @@ func render(lan string, tcpDNS bool) error {
 	}
 	// The service guards the listeners first. Without that, there must not be any.
 	if dev, _, _ := strings.Cut(text(runtimeDir+"/lan6"), " "); dev != "" {
-		engine.AddIPv6(c, s.Profile.Settings, dev)
+		engine.AddIPv6(c, s.Profile.Settings, dev, os.Getenv("QLITE_DNS6"))
 	}
 	engine.AddClientInbounds(c, s.Profile.Settings, strings.Fields(text(runtimeDir+"/devices")))
 	if err := atomic(runtimeDir+"/clients", []byte(s.Profile.Settings.ClientRules())); err != nil {
@@ -460,12 +466,14 @@ func render(lan string, tcpDNS bool) error {
 	if e != nil || atomic(runtimeDir+"/config.json", b) != nil {
 		return errDisk
 	}
-	if err := atomic(runtimeDir+"/geo", []byte(geoInfo(s).marker(s.Geo))); err != nil {
-		return err
-	}
 	asset := s.rules()
 	o := s.Profile.Settings
-	writeBypass(asset, o)
+	if !dnsOnly {
+		if err := atomic(runtimeDir+"/geo", []byte(geoInfo(s).marker(s.Geo))); err != nil {
+			return err
+		}
+		writeBypass(asset, o)
+	}
 	fmt.Printf("%s %t %s %d %s %t %s\n", asset, o.UDP, o.QUICRule(), o.Delay, o.ProxyDNS(), failover, o.IPv6)
 	return nil
 }

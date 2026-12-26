@@ -9,7 +9,7 @@ Q Lite 是一款轻量代理客户端，适用于 GL.iNet 路由器和运行 Ope
 <img src="docs/images/nodes.png" width="391" align="top" alt="节点页：节点列表、测试耗时和切换按钮">
 </p>
 
-截图为 v0.6.0 在 [Full 档](docs/install.md#功能档位)的 **常规** 和 **节点** 页，节点和地址都是示例。各项设置见[设置说明](#设置说明)。
+截图为 v0.6.1 在 [Full 档](docs/install.md#功能档位)的 **常规** 和 **节点** 页，节点和地址都是示例。各项设置见[设置说明](#设置说明)。
 
 [下载 v0.6.0](https://github.com/PVQQ/QLite/releases/tag/v0.6.0) · [一键安装](#通过-ssh-一键安装) · [设置说明](#设置说明) · [安装与卸载](docs/install.md) · [节点与订阅](docs/nodes.md) · [分流与 DNS](docs/routing.md) · [故障排查](docs/troubleshooting.md)
 
@@ -82,7 +82,7 @@ curl -fsSL https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh -o /tmp/
 2. 在 **常规** 选择分流模式，点 **添加订阅** 导入 HTTPS 地址，或手动添加节点。
 3. 选好节点，打开 **启用 Q Lite**，等状态变为「运行中」。
 
-新安装默认禁止局域网 IPv6，也可以选择[自动检测、分流或直连](docs/routing.md#ipv6)。请勿同时启用其他透明代理。
+新安装默认使用 [IPv6 自动检测](docs/routing.md#ipv6)。固件和节点支持时，走代理的域名也能同时解析 IPv4 和 IPv6。升级保留原设置。若常规页出现 **IPv6 未受保护**，IPv4 仍由 Q Lite 接管，但 IPv6 可能绕过代理，请先关闭路由器的局域网 IPv6。请勿同时启用其他透明代理。
 
 ## 设置说明
 
@@ -126,7 +126,7 @@ curl -fsSL https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh -o /tmp/
 | 通过 TPROXY 接管 UDP | 让 UDP 也按规则分流。关闭后会拦截 QUIC（例外见下文），其他 UDP（DNS 除外）直连 |
 | 代理 DNS 只用 TCP | 平时不用打开，解析变慢时再试 |
 | 允许 QUIC | 建议关闭，浏览器会改用更省 CPU 的 TCP |
-| 局域网 IPv6 | 默认禁止。选择[自动](docs/routing.md#ipv6)时会检查固件和节点，无法安全接管时提示原因 |
+| 局域网 IPv6 | 新装默认[自动](docs/routing.md#ipv6)，根据防火墙和节点的实际能力处理。也可选择禁止、与 IPv4 一样分流或直连 |
 | Geo 规则库 | 判断哪些网站和 IP 属于大陆。点 **手动更新 GEO** 下载新规则，再点 **应用** 生效 |
 | 自定义规则文件 · **Full** | 换成自己的 Geosite 和 GeoIP 文件，一般不用填 |
 | 下载方式 | 更新订阅和规则时走代理还是直连，一般用自动 |

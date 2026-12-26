@@ -176,7 +176,9 @@ func (s State) onStandby() bool { return active() && s.inUse().Node.ID != s.Prof
 
 // relaunch asks the service to start the core again. The firewall rules stay, so
 // nothing leaves without the proxy meanwhile.
-var relaunch = func() error {
+var relaunch = func() error { return signalService("again") }
+
+func signalService(marker string) error {
 	pid, err := strconv.Atoi(text(runtimeDir + "/pid"))
 	if err != nil || pid < 2 {
 		return errors.New("service")
@@ -185,11 +187,11 @@ var relaunch = func() error {
 	if line, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); !strings.Contains(string(line), bundle+"/run\x00") {
 		return errors.New("service")
 	}
-	if err := atomic(runtimeDir+"/again", nil); err != nil {
+	if err := atomic(runtimeDir+"/"+marker, nil); err != nil {
 		return err
 	}
 	if syscall.Kill(pid, syscall.SIGUSR1) != nil {
-		os.Remove(runtimeDir + "/again")
+		os.Remove(runtimeDir + "/" + marker)
 		return errors.New("service")
 	}
 	return nil

@@ -54,11 +54,14 @@ ubus -t 15 call q-lite state | jsonfilter -e '@.version'
 
 **常规** 页面的 IPv6 一栏显示实际状态，括号里是诊断日志中 `ipv6_rules` 的值。
 
-- **受限，节点没有 IPv6**（`node`）。通过节点访问不了 IPv6，通常是服务器没有开通。请在服务器上开通 IPv6 或换一个节点。Q Lite 每隔几分钟重新检测，重启会立即检测。由内核直接转发的大陆 IPv6 不受影响。
+- **受限，节点 IPv6 检测未通过**（`node`）。走代理的域名暂时只解析 IPv4，内核转发的大陆 IPv6 不受影响。请检查节点到 `[2606:4700:4700::1111]:53` 的 TCP 连通性，或换节点测试。约每 5 分钟复查，恢复后重新启用双栈。
 - **已接管 TCP，禁止 UDP**（`tcp`）。没有开启 UDP 接管，或固件缺少 IPv6 的 TPROXY 模块。
-- **已禁止，固件不支持代理 IPv6**（`block`）。固件没有 `nft`，或缺少 IPv6 的 NAT、FIB 模块。网桥流量经过 ip6tables 时也会这样，可以运行 `sysctl -w net.bridge.bridge-nf-call-ip6tables=0` 后重启 Q Lite。如果没有变化，再运行 `echo 0 > /sys/class/net/br-lan/bridge/nf_call_ip6tables`。有些固件的硬件加速会用到它，改完请确认网速正常。
-- **无法启用 IPv6 保护**。自动模式下系统已启用 IPv6，但无法安装保护规则，Q Lite 会停止。此时它也不会接管 IPv4。请先检查防火墙组件，或在路由器上关闭 LAN IPv6 后再启用。
-- **未接管，固件不支持**（`off`）。`nft` 和 `ip6tables` 都不能用，IPv6 会直连。请在路由器后台关闭 IPv6。值为 `none` 时，防火墙被其他程序占用，Q Lite 会在几秒后重试。
+- **已禁止，IPv6 代理不可用**（`block`）。固件没有 `nft`，或缺少 IPv6 的 NAT、FIB 模块。网桥流量经过 ip6tables 时也会这样，可以运行 `sysctl -w net.bridge.bridge-nf-call-ip6tables=0` 后重启 Q Lite。如果没有变化，再运行 `echo 0 > /sys/class/net/br-lan/bridge/nf_call_ip6tables`。有些固件的硬件加速会用到它，改完请确认网速正常。
+- **路由器未启用 IPv6**（`off`）。系统没有启用 IPv6 协议栈。IPv4 不受影响。
+- **未受保护**（`unprotected`）。IPv4 仍由 Q Lite 接管。IPv6 防火墙规则未能建立，流量可能绕过代理。请先在路由器上关闭局域网 IPv6，再检查 nftables 或 ip6tables。仅关闭浏览器的 IPv6 解析无法阻止设备用缓存地址连接。
+- **正在等待 IPv6 规则生效**（`none`）。初始化或防火墙重载期间可能短暂出现，稍后刷新设备诊断。
+
+检查双栈时，请选一个确定走代理且有 A、AAAA 记录的域名。通过路由器的 DNS 分别查询两种记录，再从客户端分别测试 IPv4 和 IPv6 连接。确认客户端有可用的 IPv6 地址和路由，且没有用浏览器的加密 DNS 绕过 Q Lite。若升级后仍为「禁止」，请手动改为「自动」并应用。
 
 ## 检查丢包
 
