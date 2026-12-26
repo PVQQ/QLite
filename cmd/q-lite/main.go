@@ -442,7 +442,7 @@ func render(lan string, tcpDNS bool) error {
 	}
 	// The service guards the listeners first. Without that, there must not be any.
 	if dev, _, _ := strings.Cut(text(runtimeDir+"/lan6"), " "); dev != "" {
-		engine.AddIPv6(c, s.Profile.Settings, dev)
+		engine.AddIPv6(c, s.Profile.Settings, dev, os.Getenv("QLITE_DNS6"))
 	}
 	engine.AddClientInbounds(c, s.Profile.Settings, strings.Fields(text(runtimeDir+"/devices")))
 	if err := atomic(runtimeDir+"/clients", []byte(s.Profile.Settings.ClientRules())); err != nil {

@@ -21,9 +21,14 @@ with sync_playwright() as pw:
         page.set_content('<meta charset="utf-8"><style>body{background:#ebecf1;margin:12px}</style><div id="app"></div>')
         page.evaluate("""() => {
             window.$getCookie = () => 'fixture';
-            window.sample={active:'Node 01',version:'0.1.2',core:'26.12.22',status:'running',nodes:[{id:'one',name:'Node 01',group:'sub1'},{id:'two',name:'Test <b>1</b>',group:'sub1'}],
+            const interval=window.setInterval.bind(window);
+            window.setInterval=(fn,delay,...args)=>{
+                if(delay===15000){window.refreshState=fn;return 0}
+                return interval(fn,delay,...args);
+            };
+            window.sample={active:'Node 01',version:'0.1.2',core:'26.12.22',status:'running',ipv6:'unprotected',nodes:[{id:'one',name:'Node 01',group:'sub1'},{id:'two',name:'Test <b>1</b>',group:'sub1'}],
              groups:[{id:'sub1',name:'example.org',updated:1781002800,count:2}],customGeo:false,geo:{ip:'0b2d80b71c59',site:'b8c5706889a8',updated:1781003100},
-             options:{selected:'one',mode:'global',local:'223.5.5.5',remote:'1.1.1.1',direct:'',proxy:'',fallback:'proxy',udp:true,dnsTCP:false,quic:true,ipv6:'block',failover:false,boot:true,delay:10,fetch:'auto',nodesEvery:0,geoEvery:0,hour:4,geositeURL:'',geoipURL:''}};
+             options:{selected:'one',mode:'global',local:'223.5.5.5',remote:'1.1.1.1',direct:'',proxy:'',fallback:'proxy',udp:true,dnsTCP:false,quic:true,ipv6:'auto',failover:false,boot:true,delay:10,fetch:'auto',nodesEvery:0,geoEvery:0,hour:4,geositeURL:'',geoipURL:''}};
             window.$request=async (action,[cookie,obj,op,data])=>{
                 if(cookie!=='fixture'||obj!=='q-lite'||action!=='call') throw Error();
                 window.last=op==='action'?JSON.parse(data.payload):{};
@@ -83,6 +88,15 @@ with sync_playwright() as pw:
         assert '1.1.1.1' in q('dnsStatus').text_content() and '223.5' not in q('dnsStatus').text_content()
         assert q('enabled').bounding_box()['y']<q('mode').bounding_box()['y']<q('selected').bounding_box()['y']
         assert 'GEO' in page.locator('[data-tab=network]').text_content()
+        assert q('ipv6').input_value()=='auto'
+        warning={'zh-cn':'关闭局域网 IPv6','zh-tw':'關閉區域網路 IPv6'}.get(locale,'Disable LAN IPv6')
+        assert q('ipv6Warning').is_visible() and warning in q('ipv6Warning').text_content()
+        assert q('ipv6Warning').get_attribute('role')=='alert' and q('enabled').is_checked()
+        check('unprotected')
+        for state in ('off','unprotected','block','node','proxy'):
+            page.evaluate("async state=>{sample.ipv6=state;await refreshState()}",state)
+            assert q('ipv6Warning').is_visible()==(state=='unprotected')
+            assert q('ipv6').input_value()=='auto' and q('enabled').is_checked()
         check('mobile')
         q('test').click()
         assert all(s in q('ms').text_content() for s in ['HTTP 204','TLS 1.3','73 ms'])
@@ -139,10 +153,11 @@ with sync_playwright() as pw:
         q('quic').uncheck()
         assert not q('quicHint').is_visible()
         hints={q('ipv6Hint').text_content()}
-        for value in ('direct','proxy'):
+        for value in ('block','direct','proxy'):
             q('ipv6').select_option(value)
             hints.add(q('ipv6Hint').text_content())
-        assert len(hints)==3 and all(hints)
+        assert len(hints)==4 and all(hints)
+        assert 'IPv4' in q('ipv6Hint').text_content() and 'IPv6' in q('ipv6Hint').text_content()
         assert q('ipVer').text_content()=='0b2d80b71c59'
         check('network')
         q('apply').click()
@@ -520,8 +535,9 @@ with sync_playwright() as pw:
         page.evaluate("sample.status='running';sample.options.selected='three';sample.active='日本 02'")
         # The rules for IPv6 can do less than the setting asks for.
         if locale=='en':
-            for setting,state,shown in [('block','block','Blocked'),('proxy','proxy','Proxied'),('proxy','tcp','TCP proxied, UDP blocked'),('proxy','node','Limited, no IPv6 at the node'),
-                                        ('proxy','block','Blocked, firmware cannot proxy it'),('block','off','Not controlled, firmware lacks support'),('direct','direct','Direct'),('block','','Not controlled, firmware lacks support')]:
+            for setting,state,shown in [('block','block','Blocked'),('proxy','proxy','Proxied'),('proxy','tcp','TCP proxied, UDP blocked'),('proxy','node','Limited, node IPv6 check failed'),
+                                        ('proxy','block','Blocked, IPv6 proxy unavailable'),('block','off','Disabled on the router'),('direct','direct','Direct'),('block','','Waiting for IPv6 rules'),
+                                        ('auto','unprotected','Unprotected'),('auto','block','Blocked, IPv6 proxy unavailable'),('auto','proxy','Proxied')]:
                 page.evaluate("([setting,state])=>{sample.options.ipv6=setting;sample.ipv6=state}",[setting,state])
                 page.evaluate("(locale)=>{document.getElementById('app').remove();const app=document.createElement('div');app.id='app';document.body.append(app);view.mounted.call({$el:app,$i18n:{locale}})}",locale)
                 page.wait_for_function("(shown)=>document.getElementById('app').shadowRoot.getElementById('ipv6Status').textContent===shown",arg=shown)
@@ -631,7 +647,7 @@ with sync_playwright() as pw:
         window.setInterval=(fn,delay)=>{if(delay===15000)window.refreshState=fn;return 0};
         window.hidden=false;
         Object.defineProperty(document,'hidden',{get:()=>window.hidden,configurable:true});
-        window.sample={full:false,active:'Node 1',standby:'',status:'running',version:'0.6.0',core:'test',ipv6:'node',
+        window.sample={full:false,active:'Node 1',standby:'',status:'running',version:'0.6.1',core:'test',ipv6:'node',
             groups:[{id:'home',name:'Home',count:1,updated:1}],nodes:[{id:'one',name:'Node 1',group:'home'}],
             geo:{},options:{selected:'one',mode:'split',local:'223.5.5.5',remote:'1.1.1.1',direct:'',proxy:'',fallback:'proxy',
                 udp:true,dnsTCP:false,quic:false,ipv6:'auto',failover:false,boot:false,delay:10,fetch:'auto',nodesEvery:0,
@@ -646,7 +662,7 @@ with sync_playwright() as pw:
                                     version:sample.version,lastSwitch:sample.lastSwitch};
              case 'diagnostics': return {arch:'aarch64_generic',board:'vendor,router',model:'<b>Router</b>',firmware:'OpenWrt',
                 target:'rockchip/armv8',full:sample.full,ramKiB:1024,totalKiB:262144,freeKiB:12000,tmpKiB:30000,
-                firewall:'nft',tproxy:false,ipFull:true,lan:'br-lan',lanNames:'lan guest',ipv6:'proxy',status:sample.status};
+                firewall:'nft',tproxy:false,ipFull:true,lan:'br-lan',lanNames:'lan guest',ipv6:sample.ipv6,status:sample.status};
              case 'apply':sample.options=req.options;break;
              case 'stop':sample.status='off';break;
              case 'backup':{
@@ -692,6 +708,13 @@ with sync_playwright() as pw:
     assert 'br-lan' in q('deviceStats').text_content() and '256.0 MiB' in q('deviceStats').text_content()
     assert '<b>Router</b>' in q('deviceStats').text_content() and not q('deviceStats').locator('b').count()
     assert 'kmod-nft-tproxy' in q('deviceTips').text_content()
+    page.evaluate("sample.ipv6='unprotected'")
+    q('readDevice').click()
+    assert 'Disable LAN IPv6' in q('deviceTips').text_content()
+    page.evaluate("sample.ipv6='off'")
+    q('readDevice').click()
+    assert 'Disable LAN IPv6' not in q('deviceTips').text_content()
+    page.evaluate("sample.ipv6='proxy'")
     q('backupPanel').locator('summary').click()
     assert q('restoreBackup').is_disabled() and q('stopBeforeRestore').is_visible()
     assert q('encrypt').is_checked()

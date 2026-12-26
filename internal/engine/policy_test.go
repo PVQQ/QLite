@@ -58,7 +58,7 @@ func TestPolicyListeners(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		AddIPv6(c, s, "br-lan")
+		AddIPv6(c, s, "br-lan", "dual")
 		AddClientInbounds(c, s, []string{"br-lan", "br-guest"})
 		seen := map[string]bool{}
 		for _, in := range c["inbounds"].([]M) {

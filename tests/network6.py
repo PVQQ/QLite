@@ -31,9 +31,11 @@ BUSY, BUSY_ONCE = Path('/run/q-lite-test-busy'), Path('/run/q-lite-test-once')
 CN4, CN6, CN_DNS = '114.114.114.80', '240e::80', '223.5.5.5'
 WORLD4, WORLD6, WORLD_DNS, WORLD_DNS6 = '93.184.216.34', '2606:2800:220:1::80', '1.1.1.1', '2606:4700:4700::1111'
 NODE4, NODE6, ROUTER_WAN6 = '198.51.100.7', '2001:db8:7::7', '2001:db8:2::2'
+V4_ONLY_NODE = '192.0.2.7'
 CLIENT4, CLIENT6, LAN4, LAN6 = '192.168.8.10', '2001:db8:1::10', '192.168.8.1', '2001:db8:1::1'
 GUEST4, GUEST6, GATE4, GATE6 = '192.168.9.10', '2001:db8:9::10', '192.168.9.1', '2001:db8:9::1'
 CN_NAME, WORLD_NAME = 'www.baidu.com', 'www.google.com'
+V6_ONLY_NAME = 'ipv6-only.example.org'
 
 
 def sh(command, check=True):
@@ -70,6 +72,8 @@ def answer(query, tag):
     question = query[12:pos + 5]
     kind = struct.unpack('!H', query[pos + 1:pos + 3])[0]
     data = {1: socket.inet_pton(socket.AF_INET, tag[0]), 28: socket.inet_pton(socket.AF_INET6, tag[1])}.get(kind)
+    if kind == 1 and b'.'.join(name) == V6_ONLY_NAME.encode():
+        data = None
     head = query[:2] + b'\x81\x80\x00\x01' + (b'\x00\x01' if data else b'\x00\x00') + b'\0' * 4
     return head + question + (b'\xc0\x0c' + struct.pack('!HHIH', kind, 1, 60, len(data)) + data if data else b'')
 
@@ -212,16 +216,19 @@ def expect(title, got, want):
 # --- The network ---
 
 def build():
-    for name in ('client', 'guest', 'router', 'internet', 'node'):
+    for name in ('client', 'guest', 'router', 'internet', 'node', 'node4'):
         sh(f'ip netns add {name}')
         ns(name, 'ip link set lo up; sysctl -qw net.ipv6.conf.all.accept_dad=0 net.ipv6.conf.default.accept_dad=0')
-    for a, b in (('client', 'router'), ('guest', 'router'), ('router', 'internet'), ('node', 'internet')):
+    for a, b in (('client', 'router'), ('guest', 'router'), ('router', 'internet'), ('node', 'internet'), ('node4', 'internet')):
         sh(f'ip link add {a}-{b} netns {a} type veth peer name {b}-{a} netns {b}')
         ns(a, f'ip link set {a}-{b} up')
         ns(b, f'ip link set {b}-{a} up')
     # TCP offload over veth needs checksums that TPROXY and Xray would not see.
     ns('router', 'ip link add br-lan type bridge; ip link set router-client master br-lan; ip link set br-lan up; sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1')
     ns('internet', 'sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1')
+    # A second, independent node never has a public IPv6 address or route.
+    ns('internet', 'ip addr add 192.0.2.1/24 dev internet-node4')
+    ns('node4', f'ip addr add {V4_ONLY_NODE}/24 dev node4-internet; ip route add default via 192.0.2.1')
     for where, dev, four, six in (
             ('client', 'client-router', CLIENT4 + '/24', CLIENT6 + '/64'), ('router', 'br-lan', LAN4 + '/24', LAN6 + '/64'),
             ('guest', 'guest-router', GUEST4 + '/24', GUEST6 + '/64'), ('router', 'router-guest', GATE4 + '/24', GATE6 + '/64'),
@@ -254,20 +261,22 @@ def start_servers():
         assert p.stdout.readline() == 'ready\n', where
 
 
-def start_node(xray, tmp):
+def start_node(xray, tmp, where='node', address=NODE4):
+    tmp = Path(tmp, where)
+    tmp.mkdir()
     out = subprocess.run([xray, 'x25519'], capture_output=True, text=True, check=True).stdout.splitlines()
     private, public = (line.split(':')[1].strip() for line in out[:2])
     # REALITY borrows the handshake of a real site.
     sh(f'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=site.test -keyout {tmp}/key -out {tmp}/cert')
-    background('node', 'openssl', 's_server', '-accept', '127.0.0.1:8443', '-key', f'{tmp}/key', '-cert', f'{tmp}/cert', '-tls1_3', '-quiet', '-alpn', 'h2,http/1.1')
+    background(where, 'openssl', 's_server', '-accept', '127.0.0.1:8443', '-key', f'{tmp}/key', '-cert', f'{tmp}/cert', '-tls1_3', '-quiet', '-alpn', 'h2,http/1.1')
     user = '00000000-0000-4000-8000-000000000002'
     Path(tmp, 'node.json').write_text(json.dumps({
         'log': {'loglevel': 'warning'},
-        'inbounds': [{'port': 443, 'listen': NODE4, 'protocol': 'vless', 'settings': {'clients': [{'id': user, 'flow': 'xtls-rprx-vision'}], 'decryption': 'none'},
+        'inbounds': [{'port': 443, 'listen': address, 'protocol': 'vless', 'settings': {'clients': [{'id': user, 'flow': 'xtls-rprx-vision'}], 'decryption': 'none'},
                       'streamSettings': {'network': 'tcp', 'security': 'reality', 'realitySettings': {'target': '127.0.0.1:8443', 'serverNames': ['site.test'], 'privateKey': private, 'shortIds': ['aabb']}}}],
         'outbounds': [{'protocol': 'freedom'}]}))
-    background('node', xray, 'run', '-config', f'{tmp}/node.json')
-    return {'Host': NODE4, 'Port': 443, 'Name': 'Fixture', 'UUID': user, 'Key': public, 'SNI': 'site.test', 'ShortID': 'aabb', 'Fingerprint': 'chrome'}
+    background(where, xray, 'run', '-config', f'{tmp}/node.json')
+    return {'Host': address, 'Port': 443, 'Name': where, 'UUID': user, 'Key': public, 'SNI': 'site.test', 'ShortID': 'aabb', 'Fingerprint': 'chrome'}
 
 
 def install(control, xray, tmp):
@@ -304,6 +313,7 @@ class Service:
     def __init__(self, stubs, node):
         self.stubs, self.proc = stubs, None
         self.path = f'{stubs}:/usr/sbin:/usr/bin:/sbin:/bin'
+        assert self.rpc(action='state')['options']['ipv6'] == 'auto', 'new installation'
         self.id = self.rpc(action='saveNode', node=node)['focus']
 
     def rpc(self, **request):
@@ -347,6 +357,7 @@ def link_local():
 DNS = {
     'router a': ('dns', LAN6, WORLD_NAME, 1), 'router aaaa': ('dns', LAN6, WORLD_NAME, 28), 'router tcp': ('dns', LAN6, WORLD_NAME, 1, True),
     'cn a': ('dns', LAN6, CN_NAME, 1), 'cn aaaa': ('dns', LAN6, CN_NAME, 28),
+    'four aaaa': ('dns', LAN4, WORLD_NAME, 28), 'tcp aaaa': ('dns', LAN4, WORLD_NAME, 28, True),
     'other server': ('dns', '2001:4860:4860::8888', WORLD_NAME, 1), 'four': ('dns', LAN4, WORLD_NAME, 1), 'four cn aaaa': ('dns', LAN4, CN_NAME, 28),
 }
 WEB = {
@@ -355,6 +366,34 @@ WEB = {
     'four tcp': ('tcp', WORLD4, 80), 'four cn': ('tcp', CN4, 80), 'four udp': ('udp', WORLD4, 5000),
 }
 FOUR = {'four tcp': NODE4, 'four cn': CLIENT4, 'four udp': NODE4}
+
+
+def check_dual_path(title, where='client', server=LAN4):
+    # Exercise addresses supplied by the resolver, not just the literal-IP routes.
+    records = ask(where, a=('dns', server, WORLD_NAME, 1), aaaa=('dns', server, WORLD_NAME, 28),
+                  only=('dns', server, V6_ONLY_NAME, 28, True))
+    expect(title + ' DNS', records, {'a': WORLD4, 'aaaa': WORLD6, 'only': WORLD6})
+    expect(title + ' connections', ask(where, tcp4=('tcp', records['a'], 80), tcp6=('tcp', records['aaaa'], 80),
+                                       udp6=('udp', records['only'], 5000)),
+           {'tcp4': NODE4, 'tcp6': NODE6, 'udp6': NODE6})
+
+
+def wait_for_node(service, state, source):
+    # A successful control RPC only requests a change. The active DNS resolver
+    # and both traffic families must agree with the new node before this passes.
+    want = {'a': WORLD4, 'aaaa': WORLD6 if state == 'proxy' else 'none',
+            'cn': CN6, 'tcp4': source, 'tcp6': NODE6 if state == 'proxy' else 'refused'}
+    deadline = time.monotonic() + 60
+    got = {}
+    while time.monotonic() < deadline:
+        assert service.proc.poll() is None, (RUN / 'service-events').read_text()
+        if service.status() == 'running' and not (RUN / 'again').exists() and service.ipv6() == state:
+            got = ask(a=('dns', LAN4, WORLD_NAME, 1), aaaa=('dns', LAN4, WORLD_NAME, 28),
+                      cn=('dns', LAN4, CN_NAME, 28), tcp4=('tcp', WORLD4, 80), tcp6=('tcp', WORLD6, 80))
+            if got == want and service.status() == 'running' and not (RUN / 'again').exists():
+                return
+        time.sleep(0.25)
+    raise AssertionError((service.status(), service.ipv6(), state, got, want))
 
 
 def lite(service, none):
@@ -386,6 +425,9 @@ def lite(service, none):
 
     # Stopping the firewall of OpenWrt clears everything, not only its own table.
     everything, six = 'nft flush ruleset', 'nft delete table ip6 q_lite'
+    assert service.start(ipv6='auto') == 'proxy'
+    check_dual_path('Lite auto')
+    service.stop()
     assert service.start() == 'block' and (RUN / 'lan6').exists()
     lose('block', none, everything)
     assert service.start(ipv6='direct') == 'direct'
@@ -414,8 +456,12 @@ def main(control, xray):
     dns = dict(DNS, **{'link-local': ('dns', link_local(), WORLD_NAME, 1), 'link-local tcp': ('dns', link_local(), WORLD_NAME, 1, True)})
     from_outside = {'in tcp': ('tcp', CLIENT6, 5000), 'in udp': ('udp', CLIENT6, 5000)}
     inside = {k: '2001:db8:2::1' for k in from_outside}
-    # The answers of Q Lite. Only direct names have IPv6 addresses, and only in proxy mode.
-    same = {'router a': WORLD4, 'router aaaa': 'none', 'router tcp': WORLD4, 'cn a': CN4, 'other server': WORLD4, 'four': WORLD4, 'link-local': WORLD4, 'link-local tcp': WORLD4}
+    # Both DNS transports and both LAN address families must see the same decision.
+    answers = {'router a': WORLD4, 'router tcp': WORLD4, 'cn a': CN4, 'other server': WORLD4,
+               'four': WORLD4, 'link-local': WORLD4, 'link-local tcp': WORLD4}
+    v4_only = answers | {'router aaaa': 'none', 'four aaaa': 'none', 'tcp aaaa': 'none'}
+    dual = answers | {'router aaaa': WORLD6, 'four aaaa': WORLD6, 'tcp aaaa': WORLD6,
+                      'cn aaaa': CN6, 'four cn aaaa': CN6}
     straight = {'cn tcp': CLIENT6, 'cn udp': CLIENT6, 'cn quic': CLIENT6}
     none = {k: 'refused' for k in ('cn tcp', 'cn udp', 'cn quic', 'world tcp', 'world udp', 'world quic')}
     secret = {'own tcp': ('tcp', OWN, 19531, 2), 'own dns': ('tcp', OWN, 19532, 2), 'own udp': ('udp', OWN, 19534, 2)}
@@ -428,7 +474,7 @@ def main(control, xray):
 
     assert service.start() == 'block', service.ipv6()
     expect('block', ask(**WEB), none | FOUR)
-    expect('  DNS over IPv6 gets the same answers', ask(**dns), same | {'cn aaaa': 'none', 'four cn aaaa': 'none'})
+    expect('  DNS over IPv6 gets the same answers', ask(**dns), v4_only | {'cn aaaa': 'none', 'four cn aaaa': 'none'})
     common()
     service.stop()
 
@@ -438,12 +484,13 @@ def main(control, xray):
 
     assert service.start(ipv6='proxy') == 'proxy', service.ipv6()
     expect('proxy', ask(**WEB), straight | FOUR | {'world tcp': NODE6, 'world udp': NODE6, 'world quic': 'refused'})
-    expect('  DNS', ask(**dns), same | {'cn aaaa': CN6, 'four cn aaaa': CN6})
+    expect('  DNS', ask(**dns), dual)
+    check_dual_path('proxy', server=LAN6)
     common()
     # Something clears our rules, as a restart of the firewall may do.
     ns('router', 'nft delete table ip6 q_lite')
     time.sleep(12)
-    expect('  lost rules come back', ask(**WEB, **dns), straight | FOUR | same | {'world tcp': NODE6, 'world udp': NODE6, 'cn aaaa': CN6})
+    expect('  lost rules come back', ask(**WEB, **dns), straight | FOUR | dual | {'world tcp': NODE6, 'world udp': NODE6})
     # Another start of the core, now with a server that has lost IPv6.
     ns('node', 'ip -6 route del default')
 
@@ -456,19 +503,19 @@ def main(control, xray):
                 return service.ipv6()
         raise AssertionError('no restart')
     assert again() == 'node'
-    expect('  a server without IPv6: refused, while mainland addresses work', ask(**WEB, **dns), straight | FOUR | same | {'world tcp': 'refused', 'world udp': 'refused', 'cn aaaa': CN6})
+    expect('  a server without IPv6: refused, while mainland addresses work', ask(**WEB, **dns), straight | FOUR | v4_only | {'world tcp': 'refused', 'world udp': 'refused', 'cn aaaa': CN6})
     ns('node', 'ip -6 route add default via 2001:db8:7::1')
     assert again() == 'proxy'
     whole = straight | {'four tcp': NODE4, 'world tcp': NODE6, 'world udp': NODE6}
-    expect('  and with IPv6 again', ask(**WEB), whole | FOUR)
+    expect('  and with IPv6 again', ask(**WEB, **dns), whole | FOUR | dual)
     # A restart of the network takes the address of the listeners away. Choosing another
     # node right then must not end the service.
     ns('router', 'ip link set lo down; ip link set lo up')
     assert again() == 'proxy'
-    expect('  a lost address', ask(**WEB, **dns), whole | same | {'cn aaaa': CN6})
+    expect('  a lost address', ask(**WEB, **dns), whole | dual)
     ns('router', 'ip link set lo down; ip link set lo up')
     time.sleep(12)
-    expect('  and once more, without a new start', ask(**WEB, **dns), whole | same | {'cn aaaa': CN6})
+    expect('  and once more, without a new start', ask(**WEB, **dns), whole | dual)
     # The LAN goes away for a while, and comes back as another device. The listeners
     # belong to one device. Choosing a node meanwhile must not end the service.
     ns('router', 'ip link del br-lan')
@@ -482,17 +529,17 @@ def main(control, xray):
         time.sleep(1)
         if (RUN / 'lan6').exists() and (RUN / 'lan6').read_text().split()[1] == index and not (RUN / 'again').exists() and service.status() == 'running' and service.ipv6() == 'proxy':
             break
-    expect('  another LAN device', ask(**WEB, **dns), whole | same | {'cn aaaa': CN6})
+    expect('  another LAN device', ask(**WEB, **dns), whole | dual)
     service.stop()
 
     assert service.start(ipv6='proxy', quic=True) == 'proxy'
     expect('proxy with QUIC allowed', ask(**WEB), straight | {'world quic': NODE6, 'world udp': NODE6})
     service.stop()
     assert service.start(ipv6='proxy', udp=False) == 'tcp'
-    expect('proxy without UDP', ask(**WEB), straight | {'world tcp': NODE6, 'world udp': 'refused', 'world quic': 'refused'})
+    expect('proxy without UDP', ask(**WEB, **dns), straight | dual | {'world tcp': NODE6, 'world udp': 'refused', 'world quic': 'refused'})
     service.stop()
     assert service.start(ipv6='proxy', mode='global') == 'proxy'
-    expect('global', ask(**WEB, **dns), {'cn tcp': NODE6, 'cn udp': NODE6, 'cn quic': 'refused', 'world tcp': NODE6, 'world udp': NODE6, 'cn aaaa': 'none', 'cn a': WORLD4})
+    expect('global', ask(**WEB, **dns), {'cn tcp': NODE6, 'cn udp': NODE6, 'cn quic': 'refused', 'world tcp': NODE6, 'world udp': NODE6, 'cn aaaa': WORLD6, 'cn a': WORLD4, 'router aaaa': WORLD6, 'four aaaa': WORLD6})
     service.stop()
     # With a name on the proxy list the kernel has to keep off, and Xray sends mainland
     # traffic out from the router.
@@ -511,22 +558,43 @@ def main(control, xray):
     # The service asks a refused node again from time to time.
     assert service.start(ipv6='proxy') == 'node'
     ns('router', f'{LIB}/control follow6')
-    assert service.ipv6() == 'node'
+    wait_for_node(service, 'node', NODE4)
     ns('node', 'ip -6 route add default via 2001:db8:7::1')
     ns('router', f'{LIB}/control follow6')
-    assert service.ipv6() == 'proxy'
-    expect('a server that got IPv6 later', ask(**WEB), whole | FOUR)
+    wait_for_node(service, 'proxy', NODE4)
+    expect('a server that got IPv6 later', ask(**WEB, **dns), whole | FOUR | dual)
     service.stop()
 
     # Access is opt-in. A working secondary LAN never joins by discovery.
     guest = {'four tcp': GUEST4, 'four udp': GUEST4, 'world tcp': GUEST6, 'world udp': GUEST6}
     assert service.start(ipv6='auto') == 'proxy'
     expect('unselected guest', ask('guest', **WEB), guest)
+    check_dual_path('Full auto')
+    ns('node', 'ip -6 route del default')
+    ns('router', f'{LIB}/control follow6')
+    wait_for_node(service, 'node', NODE4)
+    expect('auto when the node loses IPv6', ask(**WEB, **dns), straight | FOUR | v4_only |
+           {'world tcp': 'refused', 'world udp': 'refused', 'cn aaaa': CN6})
+    ns('node', 'ip -6 route add default via 2001:db8:7::1')
+    ns('router', f'{LIB}/control follow6')
+    wait_for_node(service, 'proxy', NODE4)
+    check_dual_path('auto after recovery')
+
+    # Change the actual REALITY endpoint, without restarting the supervisor.
+    other = start_node(xray, tmp, 'node4', V4_ONLY_NODE)
+    second = service.rpc(action='saveNode', node=other)['focus']
+    assert service.rpc(action='use', id=second)['restarting']
+    wait_for_node(service, 'node', V4_ONLY_NODE)
+    expect('switch to IPv4-only node', ask(**dns), v4_only | {'cn aaaa': CN6})
+    assert service.rpc(action='use', id=service.id)['restarting']
+    wait_for_node(service, 'proxy', NODE4)
+    check_dual_path('switch back to dual-stack node')
     service.stop()
 
     # Share only the selected links, including DNS replies to link-local clients.
     assert service.start(ipv6='auto', lans='lan guest') == 'proxy', service.ipv6()
     assert (RUN / 'devices').read_text().split() == ['br-lan', 'router-guest']
+    check_dual_path('selected guest', 'guest', GATE4)
     local = re.search(r'inet6 (fe80::\S+)/', ns('router', 'ip -6 addr show dev router-guest'))[1] + '%guest-router'
     expect('selected guest', ask('guest', **WEB, local=('dns', local, WORLD_NAME, 1), gateway=('dns', GATE4, WORLD_NAME, 1)),
            {'four tcp': NODE4, 'four udp': NODE4, 'world tcp': NODE6, 'world udp': NODE6, 'local': WORLD4, 'gateway': WORLD4})
@@ -560,7 +628,7 @@ def main(control, xray):
     ns('router', 'nft flush ruleset; rmmod nft_tproxy', False)
     Path('/etc/modprobe.d/q-lite-test.conf').write_text('install nft_tproxy /bin/false\n')
     assert service.start(ipv6='proxy') == 'proxy' and (RUN / 'udp6').read_text() == 'br-lan\n', 'needs nft_tproxy as a module'
-    expect('TPROXY from ip6tables', ask(**WEB, **dns), straight | FOUR | same | {'world tcp': NODE6, 'world udp': NODE6, 'world quic': 'refused'})
+    expect('TPROXY from ip6tables', ask(**WEB, **dns), straight | FOUR | dual | {'world tcp': NODE6, 'world udp': NODE6, 'world quic': 'refused'})
     ns('router', 'ip6tables -t mangle -F PREROUTING')
     time.sleep(12)
     expect('  a lost rule comes back', ask(**WEB), straight | FOUR | {'world udp': NODE6})
@@ -569,14 +637,15 @@ def main(control, xray):
     time.sleep(12)
     BUSY.unlink()
     time.sleep(15)
-    expect('  lost rules while ip6tables was busy', ask(**WEB, **dns), whole | FOUR | same)
+    expect('  lost rules while ip6tables was busy', ask(**WEB, **dns), whole | FOUR | dual)
     service.stop()
     Path('/etc/modprobe.d/q-lite-test.conf').unlink()
 
     # When the bridge runs the packets through ip6tables, no listener would get them.
     sh('modprobe br_netfilter', False)
     ns('router', 'sysctl -qw net.bridge.bridge-nf-call-ip6tables=0 net.bridge.bridge-nf-call-iptables=0')
-    refused = {'router a': 'refused', 'router tcp': 'refused', 'link-local': 'refused', 'link-local tcp': 'refused', 'four': WORLD4}
+    refused = {'router a': 'refused', 'router tcp': 'refused', 'link-local': 'refused', 'link-local tcp': 'refused',
+               'four': WORLD4, 'four aaaa': 'none', 'four cn aaaa': 'none'}
 
     def no_dns():
         expect('  DNS over IPv6 is refused', ask(**{k: dns[k] for k in refused}), refused)
@@ -595,7 +664,7 @@ def main(control, xray):
 
     # IPv6 is off on lo, so there can be no listener. Clients have to ask over IPv4.
     ns('router', 'sysctl -qw net.ipv6.conf.lo.disable_ipv6=1')
-    for mode in ('block', 'proxy'):
+    for mode in ('block', 'proxy', 'auto'):
         assert service.start(ipv6=mode) == 'block'
         expect(f'{mode} without listeners', ask(**WEB), none | FOUR)
         no_dns()
@@ -622,9 +691,13 @@ def main(control, xray):
         expect('  lost rules come back', ask(**WEB), none)
         service.stop()
     Path(service.stubs, 'ip6tables').unlink()
-    assert service.start(path=str(service.stubs)) == 'off'
-    expect('neither tool: the page says so, and IPv4 works', ask(**WEB), {'world tcp': CLIENT6, 'four tcp': NODE4})
-    service.stop()
+    for mode in ('block', 'auto'):
+        assert service.start(path=str(service.stubs), ipv6=mode) == 'unprotected'
+        # No IPv6 firewall means that literal IPv6 connections bypass Q Lite.
+        # The surviving IPv4 resolver must not advertise those routes.
+        expect(f'{mode}, neither tool: IPv4 stays up', ask(**WEB, **dns),
+               {'world tcp': CLIENT6, 'four tcp': NODE4, 'four': WORLD4, 'four aaaa': 'none', 'four cn aaaa': 'none'})
+        service.stop()
     print('all ok')
 
 
@@ -637,4 +710,4 @@ if __name__ == '__main__':
         try:
             main(*sys.argv[1:])
         finally:
-            sh('for n in client guest router internet node; do ip netns pids $n | xargs -r kill; ip netns del $n; done', False)
+            sh('for n in client guest router internet node node4; do ip netns pids $n | xargs -r kill; ip netns del $n; done', False)

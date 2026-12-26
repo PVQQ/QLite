@@ -214,7 +214,7 @@ func TestSwitchable(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			AddIPv6(c, s, "br-lan")
+			AddIPv6(c, s, "br-lan", "dual")
 			return c
 		}
 		plain, c := build(), build()

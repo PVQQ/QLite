@@ -284,3 +284,142 @@ assert 'tcp dport { 19531,19532,19536 } drop' in rules and 'udp dport { 19532,19
 assert 'prerouting_default ip daddr @cn' in rules and 'prerouting_global ip daddr @cn' not in rules
 assert 'redirect to :19531' in run(clients='ip 192.168.1.0/24 direct\n')
 run(devices='br-lan br-guest', fail='tproxy#to', code=43)
+
+# Exercise v6 fallbacks without requiring host IPv6 or touching any host rules.
+stub6 = r"""#!/bin/sh
+printf '%s %s\n' "${0##*/}" "$*" >>"$LOG"
+case "${0##*/}" in
+    ip6tables)
+        shift 4
+        chain=$2
+        case "$1" in
+            -S) test -e "$LOG.$chain"; exit;;
+            -N) [ -z "$BUSY" ] || exit 4; : >"$LOG.$chain";;
+            -X) rm -f "$LOG.$chain";;
+            -C|-D|-I)
+                op=$1; shift 2; [ "$op" != -I ] || shift
+                test "$1" = -i || exit 2
+                file="$LOG.$chain-$2"
+                case "$op" in
+                    -C) test -e "$file"; exit;;
+                    -D) rm -f "$file";;
+                    -I) test "$FAIL" != "$chain-$2" || exit 1; : >"$file";;
+                esac;;
+        esac;;
+    nft)
+        case "$*" in
+            '-f -') rules=$(cat)
+                case "$rules" in
+                    *'chain input {'*) : >"$LOG.input";;
+                    *'chain ip6 q_lite forward {'*) : >"$LOG.forward";;
+                esac;;
+            '-c -f -') cat >/dev/null;;
+            'list table ip6 q_lite') test -e "$LOG.input" || test -e "$LOG.forward"; exit;;
+            'list chain ip6 q_lite '*)
+                [ -e "$LOG.$5" ] || exit 1
+                echo "ip6 daddr fd51:4c69:7465::1 drop";;
+            'delete table ip6 q_lite') rm -f "$LOG.input" "$LOG.forward";;
+        esac;;
+    ip)
+        case "$*" in
+            '-6 addr add '*) [ ! -s "$PROC" ] || exit 2; echo 'fd514c69746500000000000000000001 01' >"$PROC";;
+            '-6 addr del '*) [ -z "$STUCK" ] || exit 1; : >"$PROC";;
+        esac;;
+esac
+"""
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    state = root / 'state'
+    state.mkdir()
+    proc = root / 'if_inet6'
+    log = root / 'log'
+    (root / 'net/br-lan').mkdir(parents=True)
+    (root / 'net/br-lan/ifindex').write_text('2\n')
+    lib = Path(__file__).resolve().parents[1] / 'root/usr/lib/q-lite'
+    path = root / 'firewall6'
+    path.write_text((lib / 'firewall6').read_text().replace('/var/run/q-lite', str(state))
+                    .replace('/sys/class/net', str(root / 'net')).replace('/proc/net/if_inet6', str(proc)))
+    shutil.copy(lib / 'policy', root)
+    for tool in ('cat', 'grep', 'rm', 'wc', 'awk'):
+        (root / tool).symlink_to(shutil.which(tool))
+
+    def provide(name):
+        (root / name).write_text(stub6)
+        (root / name).chmod(0o755)
+
+    def six(action, expected=0, **more):
+        env = dict(PATH=tmp, LOG=str(log), PROC=str(proc), **more)
+        result = subprocess.run([shell, path, *action.split()], env=env, timeout=10)
+        assert result.returncode == expected, (action, more, result.returncode)
+
+    def status():
+        return (state / 'ipv6').read_text().strip()
+
+    up6 = 'up br-lan auto false false'
+    provide('ip')
+    six(up6)
+    assert status() == 'off'
+    six('check')
+    proc.touch()
+    six('check', 1)
+    six('down')
+    six(up6)
+    assert status() == 'unprotected'
+    six('check', 1)
+    six('down')
+
+    # With two LANs, a partial hook failure must not claim protection or
+    # leave a half-installed chain. Recovery covers both interfaces.
+    provide('ip6tables')
+    (state / 'devices').write_text('br-lan br-guest\n')
+    (state / 'multi').touch()
+    six(up6, FAIL='INPUT-br-guest')
+    assert status() == 'unprotected' and not list(root.glob('log.*'))
+    six('down')
+    six(up6)
+    assert status() == 'block'
+    six('check')
+    assert all((root / f'log.{chain}-{dev}').exists()
+               for chain in ('INPUT', 'FORWARD') for dev in ('br-lan', 'br-guest'))
+    (root / 'log.FORWARD-br-guest').unlink()
+    six('check', 1)
+    six('down')
+    assert not list(root.glob('log.*'))
+    (state / 'multi').unlink()
+    (state / 'devices').unlink()
+
+    # Bounded lock retries and a later successful start.
+    for i in range(6):
+        six(up6, 4 if i < 5 else 0, BUSY='1')
+    assert status() == 'unprotected'
+    six('down')
+    six(up6)
+    assert status() == 'block' and not (state / 'busy6').exists()
+    six('down')
+
+    # A lost guard, even if the table survives, is a failed health check.
+    provide('nft')
+    six('listen br-lan')
+    six(up6)
+    assert status() == 'node'
+    six('node true')
+    assert status() == 'tcp'
+    six('check')
+    six('down', 1, STUCK='1')
+    assert proc.stat().st_size and (root / 'log.input').exists()
+    (root / 'log.input').unlink()
+    six('check', 1)
+    six('down')
+    assert not proc.stat().st_size and not list(root.glob('log.*'))
+    ordered(log.read_text(), 'ip -6 addr del', 'nft delete table ip6 q_lite')
+    six('listen br-lan')
+    (root / 'log.input').unlink()
+    six(up6)
+    assert status() == 'block' and not proc.stat().st_size and not (state / 'lan6').exists()
+    six('down')
+
+    # Never claim an address we did not install or remove it on rollback.
+    proc.write_text('fd514c69746500000000000000000001 01\n')
+    six('listen br-lan', 1)
+    assert proc.stat().st_size and not list(root.glob('log.*'))

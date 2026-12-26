@@ -397,8 +397,9 @@ function mount(host, request, language, readonly, gl = false) {
   if(!form)show('fpHint',false);
  }
  function ipv6Status(value,mode){
-  return t({proxy:'taken',direct:'direct',tcp:'ipv6TCP',node:'ipv6Node',off:'ipv6Off',none:'ipv6Pending',auto:'ipv6Auto'}[value]||
-           (mode==='proxy'||mode==='auto'?'ipv6Limited':'blocked'));
+  if(value==='block')return t(mode==='proxy'||mode==='auto'?'ipv6Limited':'blocked');
+  return t({proxy:'taken',direct:'direct',tcp:'ipv6TCP',node:'ipv6Node',off:'ipv6Off',
+            unprotected:'ipv6Unprotected',auto:'ipv6Auto'}[value]||'ipv6Pending');
  }
  function switchInfo(event){
   return event?.at?[when(event.at),t('reason_'+event.reason),t('result_'+event.result)].join(' · '):'';
@@ -438,8 +439,9 @@ function mount(host, request, language, readonly, gl = false) {
   const quic=o.quic&&(o.udp||!proxied)?'allowed':state.full&&o.mode==='split'?'proxyBlocked':'blocked';
   text('udpStatus',t(o.udp?'taken':'direct')+' / '+t(quic));
   // What the rules do can fall short of the setting. The firmware or the node decide.
-  const six=running?state.ipv6||'off':o.ipv6;
+  const six=running?state.ipv6:o.ipv6;
   text('ipv6Status',ipv6Status(six,o.ipv6));
+  show('ipv6Warning',running&&six==='unprotected');
   el('enabled').checked=on();
  }
  function feedback(value='',kind=''){
@@ -589,9 +591,10 @@ function mount(host, request, language, readonly, gl = false) {
    item('deviceLANs',info.lanNames);
    item('activeLAN',info.lan);
    item('deviceStatus',t(info.status));
-   item('deviceIPv6',info.status==='running'?ipv6Status(info.ipv6||'off',state.options.ipv6):'—');
+   item('deviceIPv6',info.status==='running'?ipv6Status(info.ipv6,state.options.ipv6):'—');
    if(info.full)item('lastChange',switchInfo(info.lastSwitch));
    const tips=[];
+   if(info.status==='running'&&info.ipv6==='unprotected')tips.push(t('ipv6Warning'));
    if(info.firewall==='none')tips.push(t('needFirewall'));
    if(!info.ipFull||!info.tproxy)tips.push(t('needTPROXY'));
    if(info.freeKiB>=0&&info.freeKiB<(info.full?49152:44800))tips.push(t('needStorage'));
