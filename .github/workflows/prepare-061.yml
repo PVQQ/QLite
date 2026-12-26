@@ -1,28 +1,57 @@
-name: Verify Q Lite GEO for v0.6.1
+name: Validate Q Lite dual-stack changes
 on:
   push:
     branches: [build/prepare-061]
 permissions:
-  contents: write
+  contents: read
 jobs:
-  snapshot:
+  view:
+    name: Chromium UI tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: 5f8597cbb6adcd7b6cd05c1b223ddefba2298341
-      - name: Check upstream assets against GitHub and published checksums
-        env:
-          GH_TOKEN: ${{ github.token }}
+          ref: 975b57142599a1e9be2b31153a6b917389432b45
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Package the web interface and test it with mock RPC
         run: |
-          set -euo pipefail
-          python3 -B scripts/sync_geo.py
-          python3 -B scripts/sync_geo.py --check
-          sha256sum rules/*.dat
-          if ! git diff --quiet -- README.md rules; then
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add README.md rules
-            git commit -m 'Refresh verified MetaCubeX GEO data for v0.6.1'
-          fi
-          git push origin HEAD:refs/heads/release/v0.6.1
+          python -m pip install playwright
+          python -c "from scripts.build import make_views, Path; make_views(Path('pkg/ui'))"
+          mkdir -p build
+          tar czf build/q-lite-mips.tgz pkg/ui
+          CHROMIUM="$(command -v google-chrome)" python tests/view.py
+
+  network6:
+    name: IPv6 network tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 975b57142599a1e9be2b31153a6b917389432b45
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Install what the test needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y busybox-static nftables iptables
+          sudo modprobe -a nft_tproxy xt_TPROXY || sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+          # GitHub refuses a download now and then.
+          curl -fsSLo /tmp/xray.zip --retry 5 --retry-all-errors --retry-delay 5 https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-linux-64.zip
+          echo '70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e  /tmp/xray.zip' | sha256sum -c
+          unzip -q /tmp/xray.zip xray -d /tmp
+      - name: Let the real core read the configs and change to another node
+        run: |
+          gofmt -l ./cmd ./internal
+          XRAY_TEST=/tmp/xray go test -count=1 ./...
+      - name: Run the service between a client, a node and a small internet
+        run: |
+          CGO_ENABLED=0 go build -o /tmp/control ./cmd/q-lite
+          sudo python3 -B tests/network6.py /tmp/control /tmp/xray
