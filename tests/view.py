@@ -72,6 +72,7 @@ with sync_playwright() as pw:
                 page.screenshot(path=f'{screens}/{locale}-{label}.png',full_page=True)
         assert q('apply').text_content()==caption and q('apply').is_disabled()
         assert q('version').text_content()=='v0.1.2'
+        assert not q('clientPanel').is_visible() and not q('failoverFields').is_visible()
         assert q('selected').locator('option').nth(1).text_content()=='Test <b>1</b>'
         assert not q('selected').locator('b').count()
         assert q('selected').locator('option').nth(0).text_content()!='Node 01'
@@ -616,4 +617,160 @@ with sync_playwright() as pw:
         assert not errors,errors
         print(locale,'list ok')
         page.close()
+    # New features work in LuCI and GL through the same component. A local
+    # mock origin enables Web Crypto without contacting any external service.
+    page=browser.new_page(viewport={'width':355,'height':790},accept_downloads=True)
+    page.set_default_timeout(6000)
+    errors=[]
+    page.on('pageerror',lambda e:errors.append(e))
+    page.route('https://qlite.test/**',lambda route:route.fulfill(content_type='text/html',body='<meta charset="utf-8"><div id="app"></div>'))
+    page.goto('https://qlite.test/')
+    page.evaluate("""() => {
+        window.calls=[];window.$getCookie=()=> 'fixture';
+        window.setInterval=(fn,delay)=>{if(delay===15000)window.refreshState=fn;return 0};
+        window.hidden=false;
+        Object.defineProperty(document,'hidden',{get:()=>window.hidden,configurable:true});
+        window.sample={full:false,active:'Node 1',standby:'',status:'running',version:'0.6.0',core:'test',ipv6:'node',
+            groups:[{id:'home',name:'Home',count:1,updated:1}],nodes:[{id:'one',name:'Node 1',group:'home'}],
+            geo:{},options:{selected:'one',mode:'split',local:'223.5.5.5',remote:'1.1.1.1',direct:'',proxy:'',fallback:'proxy',
+                udp:true,dnsTCP:false,quic:false,ipv6:'auto',failover:false,boot:false,delay:10,fetch:'auto',nodesEvery:0,
+                geoEvery:0,hour:4,geositeURL:'',geoipURL:'',failoverGroup:'',failoverFast:false,lans:'',clients:''}};
+        window.raw=JSON.stringify({format:'qlite/1',state:{secret:'private-token',padding:'x'.repeat(16000)}});
+        window.restored='';
+        window.$request=async (op,args)=>{
+            const req=JSON.parse(args[3].payload||'{"action":"state"}');
+            calls.push(req);
+            switch(req.action){
+             case 'health': return {status:sample.status,ipv6:sample.ipv6,selected:sample.options.selected,standby:sample.standby,
+                                    version:sample.version,lastSwitch:sample.lastSwitch};
+             case 'diagnostics': return {arch:'aarch64_generic',board:'vendor,router',model:'<b>Router</b>',firmware:'OpenWrt',
+                target:'rockchip/armv8',full:sample.full,ramKiB:1024,totalKiB:262144,freeKiB:12000,tmpKiB:30000,
+                firewall:'nft',tproxy:false,ipFull:true,lan:'br-lan',lanNames:'lan guest',ipv6:'proxy',status:sample.status};
+             case 'apply':sample.options=req.options;break;
+             case 'stop':sample.status='off';break;
+             case 'backup':{
+                const first=req.id==='0';
+                return {id:first?'cursor':'',source:first?btoa(raw).slice(0,18432):btoa(raw).slice(18432),
+                        hash:(!first&&window.changed)?'changed':'snapshot'};
+             }
+             case 'restore':
+                if(req.name==='more'&&req.id===''&&req.source.length===18432){restored=req.source;return {id:'ticket'}}
+                if(req.name==='confirm'&&req.id==='ticket'){
+                    restored+=req.source;sample.options.remote='9.9.9.9';return {restored:true};
+                }
+                return {error:'backupInvalid'};
+            }
+            return structuredClone(sample);
+        };
+    }""")
+    page.evaluate("""() => {
+        const view="""+source+""";
+        window.mountView=()=>{
+          window.dispose?.();
+          document.getElementById('app').replaceWith(Object.assign(document.createElement('div'),{id:'app'}));
+          const widget={$el:document.getElementById('app'),$i18n:{locale:'en'}};
+          view.mounted.call(widget);window.dispose=widget.qDispose;
+        };
+        mountView();
+    }""")
+    q=lambda name:page.locator('.qlite #'+name)
+    def tab(name):
+        page.locator('[data-tab="'+name+'"]').click()
+    assert not q('clientPanel').is_visible()
+    assert 'Limited' in q('ipv6Status').text_content()
+    tab('network')
+    assert q('ipv6').input_value()=='auto' and 'firmware' in q('ipv6Hint').text_content()
+    q('remote').fill('8.8.4.4')
+    page.evaluate("async()=>{calls.length=0;hidden=true;await refreshState();hidden=false;await refreshState()}")
+    assert page.evaluate("calls.map(c=>c.action)")==['health']
+    page.evaluate("async()=>{sample.ipv6='proxy';await refreshState()}")
+    assert q('remote').input_value()=='8.8.4.4' and q('ipv6Status').text_content()=='Proxied'
+    tab('diagnostics')
+    q('devicePanel').locator('summary').click()
+    page.get_by_text('aarch64_generic',exact=False).wait_for()
+    assert 'br-lan' in q('deviceStats').text_content() and '256.0 MiB' in q('deviceStats').text_content()
+    assert '<b>Router</b>' in q('deviceStats').text_content() and not q('deviceStats').locator('b').count()
+    assert 'kmod-nft-tproxy' in q('deviceTips').text_content()
+    q('backupPanel').locator('summary').click()
+    assert q('restoreBackup').is_disabled() and q('stopBeforeRestore').is_visible()
+    assert q('encrypt').is_checked()
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    page.evaluate("sample.full=true;mountView()")
+    q('clientPanel').locator('summary').click()
+    q('lans').fill('lan guest')
+    q('addClient').click()
+    rules=q('clientRules').locator('.clientRule')
+    rules.first.locator('input').fill('192.168.8.0/24')
+    q('addClient').click()
+    rules.last.locator('input').fill('02:11:22:33:44:55')
+    rules.last.locator('select').select_option('global')
+    rules.last.get_by_role('button',name='Move up').click()
+    q('addClient').click()
+    rules.last.locator('input').fill('fd00::5')
+    rules.last.locator('select').select_option('default')
+    assert q('clientCount').text_content()=='3'
+    q('failover').check()
+    q('failoverGroup').select_option('home')
+    q('failoverFast').check()
+    page.evaluate("async()=>{sample.lastSwitch={at:1711111111,reason:'recover',result:'ok'};await refreshState()}")
+    assert 'Core recovery' in q('lastSwitch').text_content()
+    assert q('failoverGroup').input_value()=='home' and rules.count()==3
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    q('apply').click()
+    opts=page.evaluate("calls.at(-1).options")
+    assert opts['lans']=='lan guest' and opts['failoverFast'] and opts['failoverGroup']=='home'
+    assert opts['clients']=='02:11:22:33:44:55 global\n192.168.8.0/24 direct\nfd00::5 default'
+    assert q('apply').is_disabled()
+    rules.last.locator('button').last.click()
+    q('failoverGroup').select_option('manual')
+    q('apply').click()
+    assert page.evaluate("sample.options.failoverGroup==='manual'&&!sample.options.clients.includes('fd00')")
+    # Keep the RPC within the GL action payload limit.
+    q('exceptions').click()
+    q('direct').fill('a'*16384)
+    q('proxy').fill('b'*16384)
+    q('apply').click()
+    assert 'Too much data' in q('feedback').text_content()
+    page.evaluate("sample.full=false;sample.status='off';mountView()")
+    tab('diagnostics')
+    q('backupPanel').locator('summary').click()
+    q('backupPass').fill('browser-only-pass')
+    q('repeatPass').fill('other-password')
+    q('exportBackup').click()
+    assert 'matching passwords' in q('backupNote').text_content()
+    q('repeatPass').fill('browser-only-pass')
+    page.evaluate("window.changed=true")
+    q('exportBackup').click()
+    assert 'Settings changed' in q('backupNote').text_content()
+    page.evaluate("window.changed=false")
+    with page.expect_download() as d:q('exportBackup').click()
+    encrypted=d.value.path()
+    assert 'private-token' not in encrypted.read_text() and 'qlite/1+aes-gcm' in encrypted.read_text()
+    q('backupFile').set_input_files(encrypted)
+    q('unlockPass').fill('a-wrong-password')
+    q('restoreBackup').click()
+    page.get_by_text('Incorrect password',exact=False).wait_for()
+    assert not page.evaluate("calls.some(c=>c.action==='restore')")
+    q('unlockPass').fill('browser-only-pass')
+    page.once('dialog',lambda d:d.accept())
+    q('restoreBackup').click()
+    page.get_by_text('Settings restored.',exact=False).wait_for()
+    assert page.evaluate("atob(restored)===raw && !JSON.stringify(calls).includes('browser-only-pass')")
+    assert q('remote').input_value()=='9.9.9.9' and not q('unlockPass').input_value()
+    q('encrypt').uncheck()
+    page.evaluate("calls.length=0")
+    page.once('dialog',lambda d:d.dismiss())
+    q('exportBackup').click()
+    assert not page.evaluate("calls.some(c=>c.action==='backup')")
+    page.once('dialog',lambda d:d.accept())
+    with page.expect_download() as d:q('exportBackup').click()
+    assert d.value.path().read_text()==page.evaluate('raw')
+    q('backupFile').set_input_files(d.value.path())
+    page.once('dialog',lambda d:d.dismiss())
+    q('restoreBackup').click()
+    page.wait_for_function("!document.getElementById('app').shadowRoot.getElementById('restoreBackup').disabled")
+    assert not page.evaluate("calls.some(c=>c.action==='restore')")
+    assert not errors,errors
+    print('Health, diagnostics, device policies and backup OK')
+    page.close()
     browser.close()

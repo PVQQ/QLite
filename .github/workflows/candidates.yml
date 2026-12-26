@@ -1,0 +1,44 @@
+name: Router packages
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [mips, mipsel, arm32, arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Verify rule snapshot and compatibility with v0.5.1
+        run: |
+          python3 -B scripts/sync_geo.py --check
+          python3 -B tests/legacy_upgrade.py
+      - name: Build and measure each candidate
+        run: |
+          set -euo pipefail
+          tag="v$(python3 -c 'import os; from scripts.build import VERSIONS; print(VERSIONS[os.environ["PLATFORM"]])')"
+          python3 -B scripts/build.py --platform "$PLATFORM"
+          python3 -B scripts/pin.py "$tag" --owner PVQQ --platform "$PLATFORM" --output build/install.sh
+          sh -n build/install.sh
+          python3 -B scripts/verify_package.py --platform "$PLATFORM" | tee package.log
+          grep -E '^(BUDGET|[a-f0-9]{64} )' package.log >> "$GITHUB_STEP_SUMMARY"

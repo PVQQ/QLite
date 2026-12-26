@@ -117,3 +117,21 @@ details[open]>summary::after{transform:rotate(-135deg)}
 summary:focus-visible{outline:2px solid #6984ff;outline-offset:2px}
 @media(max-width:620px){summary{padding:11px 4px}}
 h3 button{font-weight:400;margin-left:12px}
+#lastSwitch{margin-top:9px;padding-top:8px;border-top:1px solid #dbe1f6;color:#546489;font-size:13px;overflow-wrap:anywhere}
+#clientCount{margin-left:auto;margin-right:12px;color:var(--hint)}
+.clientRule{display:grid;grid-template-columns:minmax(0,1fr) minmax(118px,30%) repeat(3,34px);align-items:center;gap:6px;padding:4px 15px}
+.clientRule input{font:13px/1.5 ui-monospace,Monaco,monospace}
+.clientRule button{height:34px;background:#f5f6fa;border-radius:4px;font-size:18px}
+.clientRule button:last-child{color:#bb3d33}
+.clientRule:first-child button:nth-child(3),.clientRule:last-child button:nth-child(4){visibility:hidden}
+#deviceStats .row{min-height:42px}
+#deviceStats .row>span:last-child{max-width:60%}
+#deviceTips{white-space:pre-line;color:#a73532}
+#backupPanel,#devicePanel{margin:12px 0}
+#backupPanel h3{margin-top:20px}
+#backupFile{font-size:13px}
+@media(max-width:620px){
+ .clientRule{padding:8px 4px;border-bottom:1px solid var(--line);grid-template-columns:minmax(0,1fr) repeat(3,36px)}
+ .clientRule input{grid-column:1/-1}
+ .clientRule button{height:36px}
+}

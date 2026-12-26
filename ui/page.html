@@ -23,6 +23,7 @@
       <div class="stat"><span>IPv6</span><span id="ipv6Status"></span></div>
      </div>
      <div id="standbyNote" class="result warn" hidden></div>
+     <div id="lastSwitch" hidden></div>
      <div id="ms" class="result" role="status" hidden></div>
     </div>
     <label class="row"><span data-t="enable"></span><input type="checkbox" role="switch" id="enabled"></label>
@@ -35,11 +36,27 @@
      <p id="listHint" data-t="listHint" hidden></p>
      <label class="row" id="fallbackRow"><span data-t="fallback"></span><select id="fallback"><option value="proxy" data-t="proxy"></option><option value="direct" data-t="direct"></option></select></label>
     </details>
+    <details id="clientPanel" hidden>
+     <summary><span data-t="clientPolicy"></span><small id="clientCount"></small></summary>
+     <label class="row"><span data-t="lans"></span><input id="lans" placeholder="lan" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="255"></label>
+     <p data-t="lansHint"></p>
+     <h3 data-t="clientRules"></h3>
+     <p data-t="clientHint"></p>
+     <input type="hidden" id="clients">
+     <div id="clientRules"></div>
+     <div class="links"><button id="addClient" data-t="addClient"></button></div>
+     <p data-t="policyHint"></p>
+    </details>
     <div class="row" id="pickRow"><label for="selected" data-t="select"></label><div class="inline"><select id="selected"></select><button id="details" data-t="details"></button></div></div>
     <div class="row" id="nodeRow" hidden><span data-t="node"></span><div class="inline"><span id="nodeName"></span><button id="change" data-t="change"></button></div></div>
     <div class="links" id="addLinks"><button id="goAdd" data-t="new"></button><button id="goImport" data-t="addGroup"></button></div>
     <label class="row" id="failoverRow" hidden><span data-t="failover"></span><input type="checkbox" role="switch" id="failover"></label>
     <p id="failoverHint" data-t="failoverHint" hidden></p>
+    <div id="failoverFields" hidden>
+     <label class="row"><span data-t="failoverGroup"></span><select id="failoverGroup"></select></label>
+     <label class="row"><span data-t="failoverFast"></span><input type="checkbox" role="switch" id="failoverFast"></label>
+     <p data-t="fastHint"></p>
+    </div>
     <label class="row"><span data-t="boot"></span><input type="checkbox" role="switch" id="boot"></label>
     <label class="row" id="delayRow"><span data-t="delay"></span><input id="delay" type="number" min="0" max="180" step="1"></label>
    </section>
@@ -87,7 +104,7 @@
     <p id="dnsTCPHint" data-t="dnsTCPHint"></p>
     <label class="row"><span data-t="quic"></span><input type="checkbox" role="switch" id="quic"></label>
     <p id="quicHint" data-t="quicHint"></p>
-    <label class="row"><span data-t="ipv6"></span><select id="ipv6"><option value="block" data-t="ipv6Block"></option><option value="proxy" data-t="ipv6Proxy"></option><option value="direct" data-t="direct"></option></select></label>
+    <label class="row"><span data-t="ipv6"></span><select id="ipv6"><option value="auto" data-t="ipv6Auto"></option><option value="block" data-t="ipv6Block"></option><option value="proxy" data-t="ipv6Proxy"></option><option value="direct" data-t="direct"></option></select></label>
     <p id="ipv6Hint"></p>
     <h2 data-t="geo"></h2>
     <div class="row"><span data-t="ruleOrigin"></span><span id="geoState"></span></div>
@@ -114,13 +131,38 @@
     </div>
    </section>
    <section id="diagnostics" hidden>
-    <div class="notice" data-t="safeLog"></div>
+    <details id="devicePanel">
+     <summary data-t="deviceTitle"></summary>
+     <div id="deviceStats"></div>
+     <p id="deviceTips" role="status" hidden></p>
+     <div class="links"><button id="readDevice" data-t="readDevice"></button></div>
+    </details>
     <div class="row"><span>Xray-core</span><span id="coreVersion"></span></div>
     <div class="row"><span>DNS · www.google.com</span><button id="dnsCheck" data-t="dnsCheck"></button></div>
     <div id="dnsMs" class="result" role="status" hidden></div>
     <p data-t="dnsHelp"></p>
+    <div class="notice" data-t="safeLog"></div>
     <div class="row"><span data-t="log"></span><div class="inline"><button id="report" data-t="report"></button><button id="download" data-t="download"></button></div></div>
     <pre id="output" hidden></pre>
+    <details id="backupPanel" hidden>
+     <summary data-t="backupTitle"></summary>
+     <p data-t="backupHint"></p>
+     <p id="cryptoHint" class="warn" data-t="cryptoHint" hidden></p>
+     <h3 data-t="exportTitle"></h3>
+     <label class="row" id="encryptRow"><span data-t="encrypt"></span><input type="checkbox" role="switch" id="encrypt"></label>
+     <div id="passFields" hidden>
+      <label class="row"><span data-t="backupPass"></span><input id="backupPass" type="password" autocomplete="new-password" maxlength="256"></label>
+      <label class="row"><span data-t="repeatPass"></span><input id="repeatPass" type="password" autocomplete="new-password" maxlength="256"></label>
+      <p data-t="passHint"></p>
+     </div>
+     <div class="links"><button id="exportBackup" data-t="exportBackup"></button></div>
+     <h3 data-t="restoreTitle"></h3>
+     <p id="stopBeforeRestore" data-t="backupRunning"></p>
+     <label class="row"><span data-t="backupFile"></span><input id="backupFile" type="file" accept="application/json,.json"></label>
+     <label class="row" id="unlockRow" hidden><span data-t="backupPass"></span><input id="unlockPass" type="password" autocomplete="off" maxlength="256"></label>
+     <div class="links"><button id="restoreBackup" data-t="restoreBackup"></button></div>
+     <div id="backupNote" role="status" hidden></div>
+    </details>
    </section>
    <div id="actions">
     <footer><button class="primary" id="apply" data-t="apply"></button></footer>
