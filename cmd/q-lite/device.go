@@ -117,6 +117,21 @@ func firewallSupport() (backend string, tproxy bool) {
 	return backend, ipt == nil && (xt == nil || strings.Contains(text("/proc/net/ip_tables_targets"), "TPROXY"))
 }
 
+// Match check_download in the web updater, including the archive on tmpfs.
+func downloadRAM(mounts string) int {
+	required := 32768
+	for _, line := range strings.Split(mounts, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 3 && fields[1] == "/tmp" {
+			required = 32768
+			if fields[2] == "tmpfs" || fields[2] == "ramfs" {
+				required = 41984
+			}
+		}
+	}
+	return required
+}
+
 func deviceInfo() M {
 	system := openWrtRelease(text("/etc/openwrt_release"))
 	total, free := memoryKiB(text("/proc/meminfo"))
@@ -130,6 +145,7 @@ func deviceInfo() M {
 		"model": text("/tmp/sysinfo/model"), "board": text("/tmp/sysinfo/board_name"),
 		"arch": system["DISTRIB_ARCH"], "target": system["DISTRIB_TARGET"],
 		"firmware": system["DISTRIB_DESCRIPTION"], "full": engine.Full,
+		"downloadKiB": downloadRAM(text("/proc/mounts")),
 		"freeKiB": freeKiB("/usr/lib"), "tmpKiB": freeKiB("/tmp"), "ramKiB": free, "totalKiB": total,
 		"firewall": firewall, "tproxy": tproxy, "ipFull": strings.Contains(ip, "iproute2"),
 		"lan": text(runtimeDir + "/devices"), "lanNames": availableInterfaces(),

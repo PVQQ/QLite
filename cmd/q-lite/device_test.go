@@ -49,6 +49,9 @@ func TestDeviceInfo(t *testing.T) {
 }
 
 func TestDeviceParsing(t *testing.T) {
+	if downloadRAM("tmpfs /tmp tmpfs rw 0 0") != 41984 || downloadRAM("disk /tmp ext4 rw 0 0") != 32768 {
+		t.Fatal("download memory")
+	}
 	if total, avail := memoryKiB("MemTotal: 130572 kB\nMemFree: 8796 kB\nMemAvailable: 28548 kB"); total != 130572 || avail != 28548 {
 		t.Fatal("memory", total, avail)
 	}

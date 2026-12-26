@@ -51,10 +51,10 @@ finish() {
     "$dir/firewall6" down || :
     "$dir/firewall" down || :
     [ ! -f standby.pending ] || "$dir/control" switch-failed || :
-    rm -f devices clients multi rebind standby.pending config.json pid lan cn.nft cn.keep cn6.nft node6 busy6 dns standby again api api.lock relay relay.lock servers.json outbounds.json
+    rm -f devices clients multi rebind lanlost core.pid standby.pending config.json pid lan cn.nft cn.keep cn6.nft node6 busy6 dns standby again api api.lock relay relay.lock servers.json outbounds.json
 }
 # A service that was killed may have left these. Every start uses the chosen node.
-rm -f devices clients multi rebind standby.pending standby again outbounds.json lan node6 busy6 servers.json
+rm -f devices clients multi rebind lanlost core.pid standby.pending standby again outbounds.json lan node6 busy6 servers.json
 echo $$ >pid
 trap finish EXIT
 trap 'status off; exit 0' TERM INT
@@ -65,21 +65,33 @@ status waiting
 # aliases of a WAN and unsafe names before passing anything to a packet filter.
 lans=$("$dir/control" lans) || fail config
 [ -n "$lans" ] || fail lan
+uplink() {
+    ip -4 route show default dev "$1" 2>/dev/null | grep -q '^default' ||
+        ip -6 route show default dev "$1" 2>/dev/null | grep -q '^default'
+}
+# An incomplete response from netifd is often temporary (1). A device
+# serving as the upstream must lose its interception rules immediately (2).
 snapshot() {
+    # Also check the previously trusted devices, even if netifd has already
+    # dropped a logical name or another interface is missing.
+    if [ "$lans" != lan ]; then
+        for prior in ${devices:-}; do
+            if uplink "$prior"; then return 2; fi
+        done
+    fi
     first='' names='' links=''
     for network in $lans; do
-        case "$network" in ''|*[!a-zA-Z0-9_]*|wan*|wwan*|lo|loopback) return 1;; esac
+        case "$network" in ''|*[!a-zA-Z0-9_]*|wan*|wwan*|lo|loopback) return 2;; esac
         state=$(ubus call "network.interface.$network" status 2>/dev/null) || return 1
         name=$(jsonfilter -s "$state" -e '@.l3_device' 2>/dev/null) || return 1
+        case "$name" in
+            '') return 1;;
+            *[!a-zA-Z0-9._-]*|lo|wan*|wwan*|[-.]*|*..*) return 2;;
+        esac
+        if [ "$lans" != lan ] && uplink "$name"; then return 2; fi
         ipaddr=$(jsonfilter -s "$state" -e '@["ipv4-address"][0].address' 2>/dev/null) || return 1
-        case "$name" in ''|*[!a-zA-Z0-9._-]*|lo|wan*|wwan*|[-.]*|*..*) return 1;; esac
         case "$ipaddr" in ''|*[!0-9.]*|0.0.0.0) return 1;; esac
-        case " $names " in *" $name "*) return 1;; esac
-        if [ "$network" != lan ]; then
-            # A custom name must not open our ports on the uplink.
-            if ip -4 route show default dev "$name" 2>/dev/null | grep -q '^default'; then return 1; fi
-            if ip -6 route show default dev "$name" 2>/dev/null | grep -q '^default'; then return 1; fi
-        fi
+        case " $names " in *" $name "*) return 2;; esac
         # firewall6 already handles a replacement of the primary link.
         if [ -n "$first" ]; then
             index=$(cat "/sys/class/net/$name/ifindex" 2>/dev/null) || return 1
@@ -96,6 +108,8 @@ while :; do
         [ "$1" != boot ] && break
         if [ "$(date +%s)" -gt 1735689600 ] && ip -4 route get 1.1.1.1 >/dev/null 2>&1 &&
            [ -s /tmp/resolv.conf.d/resolv.conf.auto ]; then break; fi
+    else
+        [ "$?" != 2 ] || fail lan
     fi
     attempt=$((attempt+1))
     [ "$1" = boot ] || [ "$attempt" -lt 10 ] || fail lan
@@ -190,6 +204,10 @@ launch() {
     rm -f api relay
     "$dir/xray" run -config "$d/config.json" >/dev/null 2>&1 &
     pid=$!
+    # If the supervisor is killed, procd cleanup can identify an orphan by
+    # PID, kernel start time, executable and arguments before signaling it.
+    started=$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null || :)
+    [ -z "$started" ] || echo "$pid $started" >core.pid
     six=''
     [ "$ipv6" = direct ] || [ ! -s lan6 ] || six=1
     # Check the sockets owned by this child, not just an occupied TCP port.
@@ -301,6 +319,7 @@ relaunch() {
     # The old core works again when the LAN is back. A new one could not even start.
     n=0
     until lan_ready || [ "$n" -ge 30 ]; do
+        [ ! -f lanlost ] || fail lan
         [ ! -f rebind ] || rebind
         n=$((n+1)); sleep 2
     done
@@ -328,9 +347,17 @@ trap : USR1
 alive() { kill -0 "$$" 2>/dev/null && [ "$(cat pid 2>/dev/null)" = "$$" ]; }
 ( trap - EXIT TERM INT USR1
   n=0
+  losses=0
   while sleep $((step*5)) && alive; do
-      if now=$(snapshot) && [ "$now" != "$bound" ]; then : >rebind; fi
-      if [ -f rebind ] || [ -f again ] || ! "$dir/firewall6" check || ! "$dir/firewall" check; then kill -USR1 "$$" || exit; fi
+      if now=$(snapshot); then
+          losses=0
+          if [ "$now" != "$bound" ]; then : >rebind; fi
+      else
+          reason=$?
+          losses=$((losses+1))
+          if [ "$reason" = 2 ] || [ "$losses" -ge 6 ]; then : >lanlost; fi
+      fi
+      if [ -f lanlost ] || [ -f rebind ] || [ -f again ] || ! "$dir/firewall6" check || ! "$dir/firewall" check; then kill -USR1 "$$" || exit; fi
       # Subscriptions and rules that are due. Go does not know the zone in /etc/TZ.
       # Not as a child of this loop: its end would cut the sleep of BusyBox short.
       n=$((n+step))
@@ -356,6 +383,7 @@ backoff=1
 since=$(date +%s)
 while :; do
     wait "$pid" || :
+    [ ! -f lanlost ] || fail lan
     [ ! -f rebind ] || rebind
     if ! kill -0 "$pid" 2>/dev/null; then
         pid=''
@@ -368,5 +396,7 @@ while :; do
         relaunch
     fi
     while [ -f again ]; do relaunch; done
+    [ ! -f lanlost ] || fail lan
+    [ ! -f rebind ] || rebind
     restore
 done

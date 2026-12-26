@@ -320,6 +320,34 @@ func (s State) moveTo(pid string, standby Standby, n engine.Node) error {
 	})
 }
 
+// The controller uses this same nonblocking lock for manual probes and
+// upgrades. Contention must not count as a failed node or trigger failback.
+func watchProbes(pid string, batch []engine.Node) ([]int64, bool) {
+	unlock, err := lock("test")
+	if err != nil {
+		return nil, false
+	}
+	defer unlock()
+	if text(runtimeDir+"/pid") != pid {
+		return nil, false
+	}
+	ms, err := testNodes(batch)
+	if err == nil {
+		return ms, true
+	}
+	// One node that Xray refuses must not hide the others.
+	ms = make([]int64, len(batch))
+	for i, n := range batch {
+		if text(runtimeDir+"/pid") != pid {
+			return nil, false
+		}
+		if one, err := testNodes([]engine.Node{n}); err == nil {
+			ms[i] = one[0]
+		}
+	}
+	return ms, true
+}
+
 func watch() error {
 	s, err := read()
 	if err != nil || !engine.Full || !s.Profile.Settings.Failover || switchPending() || text(runtimeDir+"/status") != "running" {
@@ -341,18 +369,9 @@ func watch() error {
 			return nil
 		}
 		batch := nodes[start:min(start+testsAtOnce, len(nodes))]
-		ms, err := testNodes(batch)
-		if err != nil {
-			// One node that Xray refuses must not hide the others.
-			ms = make([]int64, len(batch))
-			for i, n := range batch {
-				if text(runtimeDir+"/pid") != pid {
-					return nil
-				}
-				if one, err := testNodes([]engine.Node{n}); err == nil {
-					ms[i] = one[0]
-				}
-			}
+		ms, ok := watchProbes(pid, batch)
+		if !ok {
+			return nil
 		}
 		for i, n := range batch {
 			if ms[i] <= 0 {
@@ -393,7 +412,12 @@ func watch() error {
 }
 
 func (s State) comeBack(pid string, standby Standby) error {
+	unlock, err := lock("test")
+	if err != nil {
+		return nil
+	}
 	ms, err := testNodes([]engine.Node{s.Profile.Node})
+	unlock()
 	if err != nil {
 		return err
 	}

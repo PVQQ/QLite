@@ -16,9 +16,9 @@ script = (Path(__file__).resolve().parents[1] / 'root/usr/lib/q-lite/run').read_
 assert not re.search(r'\bread\b[^\n]*<"?/proc/sys', script)
 log = 'echo "${0##*/} $*" >>"$LOG"\n'
 stubs = {
-    'bin/ubus': 'echo {}\n',
+    'bin/ubus': '[ ! -e missing ] || exit 1; echo {}\n',
     # The LAN is down while a file called nolan exists.
-    'bin/ip': '[ -e nolan ] || echo "    inet 127.0.0.1/8 scope global br-lan"\n',
+    'bin/ip': 'case "$*" in *"route show default"*) [ ! -e uplink ] || echo "default via 127.0.0.2 dev br-lan"; exit 0;; esac; [ -e nolan ] || echo "    inet 127.0.0.1/8 scope global br-lan"\n',
     'bin/jsonfilter': 'case "$*" in *l3_device*) if [ -e move ]; then echo br-guest; else echo br-lan; fi;; *) if [ -e move ]; then echo 127.0.0.2; else echo 127.0.0.1; fi;; esac\n',
     # With LOSE=once, the rules are missing until they are set a second time, as after
     # a restart of fw3. With LOSE=always they cannot be set again.
@@ -39,7 +39,7 @@ check) [ -e ipv6 ] && [ ! -e lost6 ];;
 ranges) [ ! -e stuck6 ] || { rm stuck6; exit 1; };;
 esac
 """,
-    'lib/control': 'if [ "$1" = lans ]; then echo lan; exit 0; fi\n' + log + 'case "$1" in switch-done) [ ! -e failed ] && mv standby.pending standby;; switch-failed) rm -f standby.pending;; render) [ "${3-}" = tcp ] && DNS=tcp; echo "/rules true false 0 $DNS ${FAILOVER:-false} ${SIX:-direct}";; probe) exit "$PROBE";; probe6) [ ! -e no6 ];; esac\n',
+    'lib/control': 'if [ "$1" = lans ]; then echo "${LANS:-lan}"; exit 0; fi\n' + log + 'case "$1" in switch-done) [ ! -e failed ] && mv standby.pending standby;; switch-failed) rm -f standby.pending;; render) [ "${3-}" = tcp ] && DNS=tcp; echo "/rules true false 0 $DNS ${FAILOVER:-false} ${SIX:-direct}";; probe) exit "$PROBE";; probe6) [ ! -e no6 ];; esac\n',
 }
 # Holds the real ports, so a core that is still running makes the next one fail.
 core = """#!/usr/bin/env python3
@@ -144,7 +144,7 @@ def check(proc, state, events, case, wait, kill, during=None):
     assert proc.wait(10) == 0
     time.sleep(0.2)
     assert not shells(proc.pid), (case, 'background check still running')
-    assert not any((state / name).exists() for name in ('devices', 'clients', 'multi', 'standby.pending', 'relay', 'servers.json', 'pid', 'lan', 'dns', 'config.json', 'cn.nft', 'standby', 'again', 'api', 'outbounds.json', 'cn6.nft', 'lan6', 'table6', 'ipv6'))
+    assert not any((state / name).exists() for name in ('core.pid', 'lanlost', 'devices', 'clients', 'multi', 'standby.pending', 'relay', 'servers.json', 'pid', 'lan', 'dns', 'config.json', 'cn.nft', 'standby', 'again', 'api', 'outbounds.json', 'cn6.nft', 'lan6', 'table6', 'ipv6'))
     return mode, [c for c in calls if 'down' not in c]
 
 
@@ -159,7 +159,7 @@ def wide(limit='16777216'):
     return {name: [*value.split()[:2], limit] for name, value in usual.items()}
 
 
-def run(dns, probe, up=0, six='', nosix='', lose='', full=True, iptables=False, wait=0, kill=False, failover=False, updates=False, memory=900000, before=None, during=None, after=None):
+def run(dns, probe, up=0, six='', nosix='', lose='', full=True, iptables=False, wait=0, kill=False, failover=False, updates=False, memory=900000, before=None, during=None, after=None, custom=False):
     ports_free()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -178,7 +178,8 @@ def run(dns, probe, up=0, six='', nosix='', lose='', full=True, iptables=False, 
             (state / 'table').write_text('br-lan')
         # BusyBox can prefer its own ip command over the one in PATH.
         assert script.startswith('#!/bin/sh\n')
-        path.write_text(script.replace('#!/bin/sh\n', f'#!/bin/sh\nip() {{ {root}/bin/ip "$@"; }}\n', 1).replace('/usr/lib/q-lite', str(root / 'lib')).replace('/var/run/q-lite', str(state))
+        body = script.replace('step*5', 'step*1') if custom else script
+        path.write_text(body.replace('#!/bin/sh\n', f'#!/bin/sh\nip() {{ {root}/bin/ip "$@"; }}\n', 1).replace('/usr/lib/q-lite', str(root / 'lib')).replace('/var/run/q-lite', str(state))
                         .replace('-ge 60', '-ge 1' if updates else '-ge 60').replace('sleep 30', 'sleep 2').replace('step=6', 'step=2').replace('/proc/sys/net/ipv4', str(root / 'net')).replace('/proc/meminfo', str(root / 'meminfo')))
         path.chmod(0o755)
         (root / 'net').mkdir()
@@ -188,7 +189,7 @@ def run(dns, probe, up=0, six='', nosix='', lose='', full=True, iptables=False, 
         if before:
             state.mkdir()
             before(root)
-        env = dict(os.environ, PATH=f'{root}/bin:{os.environ["PATH"]}', LOG=str(events), DNS=dns, PROBE=str(probe), UP=str(up), SIX=six, NOSIX=nosix, LOSE=lose, FAILOVER=str(failover).lower())
+        env = dict(os.environ, PATH=f'{root}/bin:{os.environ["PATH"]}', LOG=str(events), LANS='guest' if custom else 'lan', DNS=dns, PROBE=str(probe), UP=str(up), SIX=six, NOSIX=nosix, LOSE=lose, FAILOVER=str(failover).lower())
         proc = subprocess.Popen([*shell, str(path), 'manual'], env=env, stderr=subprocess.DEVNULL, start_new_session=True)
         try:
             got = check(proc, state, events, (dns, probe), wait, kill, during and (lambda: during(root)))
@@ -204,8 +205,70 @@ def run(dns, probe, up=0, six='', nosix='', lose='', full=True, iptables=False, 
             proc.wait()
 
 
+def interrupted_switch():
+    """Exercise the real procd stop handler after a killed supervisor."""
+    init = (Path(__file__).resolve().parents[1] / 'root/etc/init.d/q-lite').read_text()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        lib, state = root / 'lib', root / 'state'
+        lib.mkdir()
+        state.mkdir()
+        handler = root / 'init'
+        # A live owner should outlast the stop deadline, even in a fast test.
+        handler.write_text(init.replace('/usr/lib/q-lite', str(lib)).replace('/var/run/q-lite', str(state))
+                           .replace(' -lt 13', ' -lt 0') + '\nservice_stopped\n')
+        for name in ('control', 'firewall', 'firewall6'):
+            path = lib / name
+            path.write_text('#!/bin/sh\necho "$*" >>actions\n' + (
+                '[ ! -e broken ] && rm -f standby.pending\n' if name == 'control' else 'exit 0\n'))
+            path.chmod(0o755)
+
+        def stop():
+            return subprocess.run([*shell, handler], cwd=state, timeout=8).returncode
+
+        pid, pending = state / 'pid', state / 'standby.pending'
+        (state / 'status').write_text('starting')
+        pending.write_text('pending')
+        (lib / 'run').write_text('while :; do sleep 1; done\n')
+        owner = subprocess.Popen([*shell, lib / 'run', 'manual'], start_new_session=True)
+        try:
+            pid.write_text(f'{owner.pid}\n')
+            assert stop() != 0 and pending.exists() and not (state / 'actions').exists()
+        finally:
+            os.killpg(owner.pid, signal.SIGKILL)
+            owner.wait()
+        # Orphaned marker with a reused PID. Never signal this process.
+        pid.write_text(f'{os.getpid()}\n')
+        marker = state / 'core.pid'
+        marker.write_text(f"{os.getpid()} {Path(f'/proc/{os.getpid()}/stat').read_text().split()[21]}\n")
+        assert stop() == 0 and not pending.exists() and not pid.exists() and not marker.exists()
+        assert (state / 'actions').read_text().splitlines() == ['switch-failed', 'down', 'down']
+        assert (state / 'status').read_text().strip() == 'off'
+        # A damaged pending file cannot be decoded, but must not block restart.
+        (state / 'broken').touch()
+        pending.write_text('{')
+        pid.write_text('bad\n')
+        assert stop() == 0 and not pending.exists()
+
+        # A binary with the correct executable and arguments still needs its
+        # recorded start time to match before an orphan may be stopped.
+        shutil.copy('/bin/sh', lib / 'xray')
+        (state / 'run').write_text('while :; do sleep 1; done')
+        child = subprocess.Popen([lib / 'xray', 'run', '-config', state / 'config.json'], cwd=state)
+        try:
+            stamp = Path(f'/proc/{child.pid}/stat').read_text().split()[21]
+            marker.write_text(f'{child.pid} 0\n')
+            assert stop() == 0 and child.poll() is None
+            marker.write_text(f'{child.pid} {stamp}\n')
+            assert stop() == 0 and child.wait(3) == -signal.SIGTERM
+        finally:
+            child.kill()
+            child.wait()
+
+
 # Routers use BusyBox, which treats signals differently from other shells.
 for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []):
+    interrupted_switch()
     render, guard, up = 'control render 127.0.0.1', 'firewall guard br-lan 127.0.0.1 true false', 'firewall up br-lan 127.0.0.1 true false'
     # Traffic is taken over only after the probe, and never while a second core is starting.
     assert run('udp', 0) == ('udp', [render, guard, 'xray', 'control probe', up])
@@ -337,6 +400,21 @@ for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []
             time.sleep(0.1)
         raise AssertionError((root / 'log').read_text())
     assert run('tcp', 0, during=moved)[1][-1] == 'firewall up br-guest 127.0.0.2 true false'
+
+    # An upstream or permanently missing network can never keep its old
+    # interception rules. A brief netifd outage needs no restart.
+    def temporary(root):
+        missing = root / 'state/missing'
+        missing.touch()
+        time.sleep(2)
+        missing.unlink()
+        time.sleep(2)
+    assert run('tcp', 0, custom=True, during=temporary)[1].count('xray') == 1
+    for event, timeout in [('uplink', 4), ('missing', 11)]:
+        def disconnected(root):
+            (root / 'state' / event).touch()
+        got, calls = run('tcp', 0, custom=True, during=disconnected, wait=timeout)
+        assert got == 'lan' and calls[-1] == 'firewall down', (event, calls)
 
     # Brief child crashes keep the same rules. A persistent crash loop stops.
     def crash(root):

@@ -518,6 +518,38 @@ func TestSwitchAcknowledgment(t *testing.T) {
 	}
 }
 
+func TestWatchDoesNotCompeteWithManualTestOrUpgrade(t *testing.T) {
+	f := failoverState(t, 2)
+	f.up["n1"] = true
+	unlock, err := lock("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.pass(t); got != "n0" || len(f.batches) != 0 || lastSwitch().Reason != "" {
+		t.Fatal("concurrent automatic test", got, f.batches, lastSwitch())
+	}
+	unlock()
+	f.during = func() {
+		if release, err := lock("test"); err == nil {
+			release()
+			t.Fatal("probe failed to take test lock")
+		}
+	}
+	if got := f.pass(t); got != "n1" {
+		t.Fatal("did not resume", got)
+	}
+	f.core = true
+	f.up["n0"] = true
+	unlock, err = lock("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if got := f.pass(t); got != "n1" || len(f.batches) != 0 || readStandby().Steady != 0 {
+		t.Fatal("concurrent failback test", got, f.batches)
+	}
+}
+
 func TestFailoverSelection(t *testing.T) {
 	f := failoverState(t, 10)
 	f.Manual = []engine.Node{f.Groups[0].Nodes[10].Renamed("n10")}

@@ -6,6 +6,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 with tarfile.open(Path('build/q-lite-mips.tgz')) as tar:
+    luci=tar.extractfile('pkg/ui/www/luci-static/resources/view/q-lite.js').read().decode()
     source=gzip.decompress(tar.extractfile('pkg/ui/www/views/gl-sdk4-ui-q-lite.common.js.gz').read()).decode()
 
 screens=os.getenv('QLITE_SCREENSHOTS')
@@ -771,5 +772,23 @@ with sync_playwright() as pw:
     assert not page.evaluate("calls.some(c=>c.action==='restore')")
     assert not errors,errors
     print('Health, diagnostics, device policies and backup OK')
+    # A large saved list can fit rpcd even when it exceeds the GL validator.
+    page.evaluate("""(luci) => {
+        window.calls=[];
+        sample.status='off';
+        sample.options.mode='custom';
+        sample.options.direct='direct.example.net '.repeat(860);
+        sample.options.proxy='proxy.example.org '.repeat(900);
+        const rpc={declare:({method})=>payload=>window.$request('call',['','',method,{payload}])};
+        const view=new Function('view','rpc','E','L',luci)({extend:v=>v},rpc,
+            tag=>document.createElement(tag),{env:{lang:'en'},hasViewPermission:()=>true});
+        const host=view.render();
+        host.id='luci';
+        document.body.append(host);
+    }""",luci)
+    page.locator('#luci #enabled').click()
+    assert page.evaluate("calls.some(c=>c.action==='start' && JSON.stringify(c).length>32000)")
+    assert not errors,errors
+    print('LuCI payload limit OK')
     page.close()
     browser.close()

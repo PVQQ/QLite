@@ -1,4 +1,4 @@
-function mount(host, request, language, readonly) {
+function mount(host, request, language, readonly, gl = false) {
  const messages=__LABELS__;
  const lang=String(language||'en').toLowerCase().replace(/_/g,'-');
  const index=/^zh-(tw|hk|mo|hant)/.test(lang)?2:lang.startsWith('zh')?1:0;
@@ -331,7 +331,9 @@ function mount(host, request, language, readonly) {
  }
  const call=async(action,extra={})=>{
   const payload=JSON.stringify({action,...extra});
-  if(new TextEncoder().encode(payload).length>32000)return {error:'requestLarge'};
+  // GL validates the raw string. rpcd passes a JSON envelope to the controller.
+  const bytes=new TextEncoder().encode(gl?payload:JSON.stringify({payload})).length;
+  if(bytes>(gl?32000:65536))return {error:'requestLarge'};
   return request('action',{payload});
  };
  async function loadSource(id){
@@ -593,7 +595,7 @@ function mount(host, request, language, readonly) {
    if(info.firewall==='none')tips.push(t('needFirewall'));
    if(!info.ipFull||!info.tproxy)tips.push(t('needTPROXY'));
    if(info.freeKiB>=0&&info.freeKiB<(info.full?49152:44800))tips.push(t('needStorage'));
-   if((info.tmpKiB>=0&&info.tmpKiB<18432)||(info.ramKiB>=0&&info.ramKiB<32768))tips.push(t('needRAM'));
+   if((info.tmpKiB>=0&&info.tmpKiB<18432)||(info.ramKiB>=0&&info.ramKiB<(info.downloadKiB||32768)))tips.push(t('needRAM'));
    text('deviceTips',tips.join('\n'));show('deviceTips',!!tips.length);
   }catch(e){if(!disposed)text('deviceTips',t('service'))}
   finally{checking=false;el('readDevice').disabled=busy||readonly}
