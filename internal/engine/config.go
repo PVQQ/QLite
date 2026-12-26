@@ -10,24 +10,24 @@ import (
 )
 
 type Settings struct {
-	Selected string `json:"selected"`
-	Mode     string `json:"mode"`
-	Local    string `json:"local"`
-	Remote   string `json:"remote"`
-	Direct   string `json:"direct"`
-	Proxy    string `json:"proxy"`
-	Default  string `json:"fallback"`
-	IPv6     string `json:"ipv6"` // block, proxy, auto or direct
-	QUIC     bool   `json:"quic"`
-	UDP      bool   `json:"udp"`
-	DNSTCP   bool   `json:"dnsTCP"`
+	Selected      string `json:"selected"`
+	Mode          string `json:"mode"`
+	Local         string `json:"local"`
+	Remote        string `json:"remote"`
+	Direct        string `json:"direct"`
+	Proxy         string `json:"proxy"`
+	Default       string `json:"fallback"`
+	IPv6          string `json:"ipv6"` // block, proxy, auto or direct
+	QUIC          bool   `json:"quic"`
+	UDP           bool   `json:"udp"`
+	DNSTCP        bool   `json:"dnsTCP"`
 	Failover      bool   `json:"failover"`
 	FailoverGroup string `json:"failoverGroup"`
 	FailoverFast  bool   `json:"failoverFast"`
 	LANs          string `json:"lans"`
 	Clients       string `json:"clients"`
-	Boot     bool   `json:"boot"`
-	Delay    int    `json:"delay"`
+	Boot          bool   `json:"boot"`
+	Delay         int    `json:"delay"`
 
 	// How subscriptions and rules are fetched: auto, proxy or direct. The rest is
 	// for the full profile. Days between updates, 0 for none, and the

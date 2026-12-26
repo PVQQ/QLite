@@ -351,6 +351,7 @@ func fileLock(name string) (*os.File, error) {
 	}
 	return f, nil
 }
+
 // health polls only the fields that can change while the page is idle.
 // Keep subscription contents and node names out of this response.
 func health() (M, error) {
