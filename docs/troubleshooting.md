@@ -4,7 +4,9 @@
 
 ## 安装失败
 
-遇到 `Q ERROR model` 时，请检查 `/tmp/sysinfo/model` 和 `/tmp/sysinfo/board_name` 中的设备标识。遇到 `Q ERROR arch` 时，查看 `/etc/openwrt_release` 中的 `DISTRIB_ARCH`。ARM32 仅支持 Cortex-A7 固件。`mipsel_24kc` 和 Opal 的 `mips_siflower` 使用 MIPSEL 包。只有 16 或 32 MiB 闪存的机型需要先扩展可写空间。
+遇到 `Q ERROR model` 时，请在[机型表](devices.md)核对 `/tmp/sysinfo/board_name` 和 `/etc/openwrt_release` 中的 `DISTRIB_TARGET`。同名设备的不同版本可能使用不同的芯片和分区。GL.iNet 还可查看 `/tmp/sysinfo/model`。`Q ERROR luci` 表示缺少可用的管理界面，官方 OpenWrt 请先安装 LuCI。
+
+遇到 `Q ERROR arch` 时，查看 `/etc/openwrt_release` 中的 `DISTRIB_ARCH`。ARM32 仅支持 Cortex-A7 固件。`mipsel_24kc` 和 Opal 的 `mips_siflower` 使用 MIPSEL 包。可用空间以 `df -k /usr/lib` 为准。扩容后仍要符合板号和固件要求。
 
 `Q ERROR nft` 或 `Q ERROR iptables` 表示防火墙检查未通过。安装检查不修改防火墙规则。UDP 接管还需要固件支持 TPROXY。
 
@@ -32,7 +34,7 @@ ubus -t 15 call q-lite state | jsonfilter -e '@.version'
 
 ## UDP 接管失败
 
-- 接管 UDP 需要 TPROXY 模块和完整的 `ip` 命令。缺少时会显示提示，请安装 `ip-full` 和 `kmod-nft-tproxy`（旧固件用 `iptables-mod-tproxy`），或关闭 UDP 接管。安装命令见 [Cudy TR3000](install.md#cudy-tr3000)。
+- 接管 UDP 需要 TPROXY 模块和完整的 `ip` 命令。缺少时会显示提示，请安装 `ip-full` 和 `kmod-nft-tproxy`（旧固件用 `iptables-mod-tproxy`），或关闭 UDP 接管。安装命令见 [UDP 接管](install.md#udp-接管)。
 - 如果固件让网桥流量也经过 iptables，TPROXY 收不到 UDP。这时 Q Lite 不会启动，运行中才出现时会停止，并提示运行 `sysctl -w net.bridge.bridge-nf-call-iptables=0`。这项设置重启后会还原，要长期生效请写入 `/etc/sysctl.conf`。如果仍然提示，再运行 `echo 0 > /sys/class/net/br-lan/bridge/nf_call_iptables`。有些固件的硬件加速会用到它，改完请确认网速正常，或者改为关闭 UDP 接管。
 
 ## IPv6 没有按设置工作

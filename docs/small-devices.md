@@ -104,7 +104,7 @@ command -v nft iptables ip ubus jsonfilter
 . /etc/openwrt_release && echo "$DISTRIB_ARCH"
 ```
 
-第一条应为 `0` 或文件不存在。安装脚本会识别 GL.iNet 设备和 Cudy TR3000，检查固件架构、防火墙、管理接口和剩余空间。其他品牌的设备仍需单独适配。
+第一条应为 `0` 或文件不存在。安装脚本会识别 GL.iNet 设备和[机型表](devices.md)中的 OpenWrt 板号，并检查固件架构、防火墙、管理接口和剩余空间。能安装 Q Lite 并不保证单无线中继稳定。
 
 ## 来源
 

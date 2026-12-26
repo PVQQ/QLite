@@ -36,6 +36,7 @@ echo "Q READY mips_24kc 86016 57344"
         for addr in ['10.23.8.7', '172.18.1.254', '192.168.12.5']:
             assert run(addr, '--check', '--port', '2222') == 0
             arguments = log.read_text().splitlines()
+            assert (root / 'scripts/preflight.sh').read_text() in log.read_text()
             assert f'[ "$platform" = {platform} ] || fail package' in log.read_text()
             assert 'root@' + addr in arguments and arguments[arguments.index('-p') + 1] == '2222'
             log.unlink()
