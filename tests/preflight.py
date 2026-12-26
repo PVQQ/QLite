@@ -2,11 +2,13 @@
 from pathlib import Path
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 
 script = (Path(__file__).resolve().parents[1] / 'scripts/preflight.sh').read_text()
 
+busybox = shutil.which('busybox')
 others = [p for p in os.environ['PATH'].split(os.pathsep) if not any(os.path.exists(f'{p}/{t}') for t in ('nft', 'iptables'))]
 
 
@@ -40,9 +42,16 @@ def check(arch, model, tools=('nft', 'iptables'), ui='luci', *, board='x', targe
         if profile:
             text += '\necho "tier $tier"; exit 0'
         args = [text, 'install.sh', '--check'] if online else [text + '\necho "platform $platform"']
-        out = subprocess.run(['sh', '-c', *args], env=dict(os.environ, PATH=os.pathsep.join([str(bin), *others])),
-                             capture_output=True, text=True).stdout.split('\n')
-        return out[-2]
+        env = dict(os.environ, PATH=os.pathsep.join([str(bin), *others]))
+        out = subprocess.run(['sh', '-c', *args], env=env, capture_output=True, text=True)
+        if busybox:
+            # ash can prefer built-in applets over the simulated root and disk commands in PATH.
+            stubs = f'id() {{ "{bin}/id" "$@"; }}\ndf() {{ "{bin}/df" "$@"; }}\n'
+            ash = subprocess.run([busybox, 'ash', '-c', stubs + args[0], *args[1:]],
+                                 env=env, capture_output=True, text=True)
+            assert (ash.returncode, ash.stdout) == (out.returncode, out.stdout), (
+                board, model, out.stdout, ash.stdout, ash.stderr)
+        return out.stdout.split('\n')[-2]
 
 
 a53, qsdk = 'aarch64_cortex-a53', 'aarch64_cortex-a53_neon-vfpv4'
