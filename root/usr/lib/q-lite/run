@@ -9,7 +9,7 @@ status() {
     echo "$1" >status.new
     mv -f status.new status
     result=ok
-    case "$1" in config|firewall|tproxy|bridge|timeout|core) result=failed;; esac
+    case "$1" in config|firewall|tproxy|bridge|timeout|core|lan|policy|ipv6Unavailable) result=failed;; esac
     { tail -n 19 service-events 2>/dev/null || :; echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $1 $result"; } >service-events.new
     mv -f service-events.new service-events
 }
@@ -46,31 +46,75 @@ finish() {
     trap - EXIT TERM INT
     trap '' USR1
     for job in $watcher $tester; do kill "$job" 2>/dev/null || :; done
+    if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fi
     unwiden
     "$dir/firewall6" down || :
     "$dir/firewall" down || :
-    if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fi
-    rm -f config.json pid lan cn.nft cn.keep cn6.nft node6 busy6 dns standby again api api.lock relay relay.lock servers.json outbounds.json
+    [ ! -f standby.pending ] || "$dir/control" switch-failed || :
+    rm -f devices clients multi rebind standby.pending config.json pid lan cn.nft cn.keep cn6.nft node6 busy6 dns standby again api api.lock relay relay.lock servers.json outbounds.json
 }
 # A service that was killed may have left these. Every start uses the chosen node.
-rm -f standby again outbounds.json lan node6 busy6 servers.json
+rm -f devices clients multi rebind standby.pending standby again outbounds.json lan node6 busy6 servers.json
 echo $$ >pid
 trap finish EXIT
 trap 'status off; exit 0' TERM INT
 status waiting
 "$dir/firewall" down || fail firewall
 "$dir/firewall6" down || :
+# Resolve only explicitly selected netifd interfaces. Refuse duplicate devices,
+# aliases of a WAN and unsafe names before passing anything to a packet filter.
+lans=$("$dir/control" lans) || fail config
+[ -n "$lans" ] || fail lan
+snapshot() {
+    first='' names='' links=''
+    for network in $lans; do
+        case "$network" in ''|*[!a-zA-Z0-9_]*|wan*|wwan*|lo|loopback) return 1;; esac
+        state=$(ubus call "network.interface.$network" status 2>/dev/null) || return 1
+        name=$(jsonfilter -s "$state" -e '@.l3_device' 2>/dev/null) || return 1
+        ipaddr=$(jsonfilter -s "$state" -e '@["ipv4-address"][0].address' 2>/dev/null) || return 1
+        case "$name" in ''|*[!a-zA-Z0-9._-]*|lo|wan*|wwan*|[-.]*|*..*) return 1;; esac
+        case "$ipaddr" in ''|*[!0-9.]*|0.0.0.0) return 1;; esac
+        case " $names " in *" $name "*) return 1;; esac
+        if [ "$network" != lan ]; then
+            # A custom name must not open our ports on the uplink.
+            if ip -4 route show default dev "$name" 2>/dev/null | grep -q '^default'; then return 1; fi
+            if ip -6 route show default dev "$name" 2>/dev/null | grep -q '^default'; then return 1; fi
+        fi
+        # firewall6 already handles a replacement of the primary link.
+        if [ -n "$first" ]; then
+            index=$(cat "/sys/class/net/$name/ifindex" 2>/dev/null) || return 1
+            links="$links,$ipaddr@$index"
+        fi
+        first=${first:-$ipaddr}
+        names="${names:+$names }$name"
+    done
+    echo "$first $names;$links"
+}
+attempt=0
 while :; do
-    state=$(ubus call network.interface.lan status 2>/dev/null || :)
-    dev=$(jsonfilter -s "$state" -e '@.l3_device' 2>/dev/null || :)
-    addr=$(jsonfilter -s "$state" -e '@["ipv4-address"][0].address' 2>/dev/null || :)
-    if [ -n "$dev" ] && [ -n "$addr" ]; then
+    if bound=$(snapshot); then
         [ "$1" != boot ] && break
         if [ "$(date +%s)" -gt 1735689600 ] && ip -4 route get 1.1.1.1 >/dev/null 2>&1 &&
            [ -s /tmp/resolv.conf.d/resolv.conf.auto ]; then break; fi
     fi
+    attempt=$((attempt+1))
+    [ "$1" = boot ] || [ "$attempt" -lt 10 ] || fail lan
     sleep 3
 done
+addr=${bound%% *}
+devices=${bound#* }
+devices=${devices%;*}
+dev=${devices%% *}
+echo "$devices" >devices
+[ "$devices" = "$dev" ] || : >multi
+# An old set of sockets and firewall rules cannot safely serve a new bridge
+# or IPv4 address. Restart under the same procd PID after cleaning both.
+rebind() {
+    status starting
+    finish
+    trap - USR1
+    exec "$0" manual
+}
 render() {
     opts=$("$dir/control" render "$addr") || fail config
     set -- $opts
@@ -81,12 +125,27 @@ render() {
 # The config has listeners for IPv6 only if they are guarded by now.
 "$dir/firewall6" listen "$dev" || :
 render
-# Trouble with IPv6 never stops the service. The page shows what the rules do. If they
-# are not done, because ip6tables was busy, the check below tries again.
-up6() { "$dir/firewall6" up "$dev" "$ipv6" "$udp" "$quic" || :; }
+# Auto requires either proxying or an active refusal. If even refusal is
+# impossible, never report that automatic protection is running.
+up6() {
+    tries=0
+    while :; do
+        code=0
+        "$dir/firewall6" up "$dev" "$ipv6" "$udp" "$quic" || code=$?
+        [ "$code" != 45 ] || fail policy
+        [ "$ipv6" = auto ] || return 0
+        if [ "$code" = 0 ]; then
+            case "$(cat ipv6 2>/dev/null || :)" in block|tcp|proxy|node) return 0;; esac
+            [ -e /proc/net/if_inet6 ] || return 0
+        fi
+        tries=$((tries+1))
+        [ "$code" = 4 ] && [ "$tries" -lt 6 ] || fail ipv6Unavailable
+        sleep 1
+    done
+}
 # Clients would wait for a server without IPv6, so ask before it gets anything.
 ask6() {
-    [ "$ipv6" = proxy ] && [ -s lan6 ] || return 0
+    { [ "$ipv6" = proxy ] || [ "$ipv6" = auto ]; } && [ -s lan6 ] || return 0
     has=false
     if [ "$dns" = off ] || "$dir/control" probe6; then has=true; fi
     "$dir/firewall6" node "$has" || :
@@ -116,8 +175,12 @@ if [ -n "$full" ]; then
     unwiden
     widen
 fi
-"$dir/firewall" guard "$dev" "$addr" "$udp" "$quic" || fail firewall
+"$dir/firewall" guard "$dev" "$addr" "$udp" "$quic" || {
+    [ "$?" != 45 ] || fail policy
+    fail firewall
+}
 stop_core() {
+    [ -n "$pid" ] || return 0
     kill "$pid" 2>/dev/null || :
     # A signal for this shell ends wait early.
     while kill -0 "$pid" 2>/dev/null; do wait "$pid" 2>/dev/null || :; done
@@ -175,7 +238,7 @@ bring_up() {
 bring_up
 takeover() {
     "$dir/firewall" up "$dev" "$addr" "$udp" "$quic" || {
-        case "$?" in 43) why=tproxy;; 44) why=bridge;; esac
+        case "$?" in 43) why=tproxy;; 44) why=bridge;; 45) why=policy;; esac
         return 1
     }
 }
@@ -237,7 +300,10 @@ relaunch() {
     status starting
     # The old core works again when the LAN is back. A new one could not even start.
     n=0
-    until lan_ready || [ "$n" -ge 30 ]; do n=$((n+1)); sleep 2; done
+    until lan_ready || [ "$n" -ge 30 ]; do
+        [ ! -f rebind ] || rebind
+        n=$((n+1)); sleep 2
+    done
     restore6
     rm -f again
     render
@@ -248,6 +314,7 @@ relaunch() {
     bring_up
     [ -f ipv6 ] || up6
     ask6
+    [ ! -f standby.pending ] || "$dir/control" switch-done || fail core
     status running
 }
 # The background check, which finds lost rules. Tables of nft get lost far less often than
@@ -262,7 +329,8 @@ alive() { kill -0 "$$" 2>/dev/null && [ "$(cat pid 2>/dev/null)" = "$$" ]; }
 ( trap - EXIT TERM INT USR1
   n=0
   while sleep $((step*5)) && alive; do
-      if [ -f again ] || ! "$dir/firewall6" check || ! "$dir/firewall" check; then kill -USR1 "$$" || exit; fi
+      if now=$(snapshot) && [ "$now" != "$bound" ]; then : >rebind; fi
+      if [ -f rebind ] || [ -f again ] || ! "$dir/firewall6" check || ! "$dir/firewall" check; then kill -USR1 "$$" || exit; fi
       # Subscriptions and rules that are due. Go does not know the zone in /etc/TZ.
       # Not as a child of this loop: its end would cut the sleep of BusyBox short.
       n=$((n+step))
@@ -270,7 +338,7 @@ alive() { kill -0 "$$" 2>/dev/null && [ "$(cat pid 2>/dev/null)" = "$$" ]; }
           n=0
           [ -z "$full" ] || ( "$dir/control" auto "$(date +%z)" & )
           # The node may only have been down for a moment.
-          [ "$(cat ipv6 2>/dev/null)" != node ] || ( "$dir/control" follow6 & )
+          { [ "$ipv6" != auto ] && [ "$(cat ipv6 2>/dev/null)" != node ]; } || ( "$dir/control" follow6 & )
       fi
   done ) &
 watcher=$!
@@ -282,11 +350,23 @@ fi
 # From here on the page may send the signal, also while the core starts again.
 echo "$addr" >lan
 status running
+# A child killed after startup may recover. Keep traffic captured while
+# retrying and cap repeated failures within five minutes.
+backoff=1
+since=$(date +%s)
 while :; do
     wait "$pid" || :
-    kill -0 "$pid" 2>/dev/null || break
+    [ ! -f rebind ] || rebind
+    if ! kill -0 "$pid" 2>/dev/null; then
+        pid=''
+        now=$(date +%s)
+        if [ "$((now-since))" -ge 300 ]; then backoff=1; since=$now; fi
+        [ "$backoff" -le 4 ] || fail core
+        status starting
+        sleep "$backoff"
+        backoff=$((backoff*2))
+        relaunch
+    fi
     while [ -f again ]; do relaunch; done
     restore
 done
-pid=''
-fail core

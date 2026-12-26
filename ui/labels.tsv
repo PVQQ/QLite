@@ -74,7 +74,7 @@ busy	Another action is in progress.	上一个操作仍在执行。	上一個操�
 url	Enter a valid HTTPS URL or node link.	请输入有效的 HTTPS 地址或节点链接。	請輸入有效的 HTTPS 網址或節點連結。
 size	Up to 1 MiB and 256 nodes per group.	单个订阅最大 1 MiB，每组最多 256 个节点。	單一訂閱最大 1 MiB，每組最多 256 個節點。
 fetch	Download failed. Check URL, connection and time.	下载失败，请检查地址、网络和设备时间。	下載失敗，請檢查網址、網路和裝置時間。
-settings	Check node, DNS addresses, domains and delay (0–180).	请检查节点、DNS 地址、域名和延迟秒数（0–180）。	請檢查節點、DNS 位址、網域和延遲秒數（0–180）。
+settings	Check the node, network and device rules, DNS, domains and delay (0–180).	请检查节点、网络与设备规则、DNS、域名和延迟秒数（0–180）。	請檢查節點、網路與裝置規則、DNS、網域和延遲秒數（0–180）。
 check	Google did not return HTTPS 204 via the active node.	当前节点访问 Google 未返回 HTTPS 204。	目前節點存取 Google 未回傳 HTTPS 204。
 service	Service unavailable. Refresh or sign in again.	服务不可用，请刷新页面或重新登录。	服務無法使用，請重新整理或重新登入。
 disk	Could not read or save settings. Check free space.	读写配置失败，请检查剩余空间。	讀寫設定失敗，請檢查剩餘空間。
@@ -287,6 +287,7 @@ cryptoHint	Use HTTPS or localhost for encrypted backups. Only plain files work h
 exportTitle	Export settings	导出配置	匯出設定
 encrypt	Encrypt the backup file	加密备份文件	加密備份檔案
 backupPass	Backup password	备份密码	備份密碼
+unlockPass	Password for encrypted files only	文件已加密时填写密码	檔案已加密時填寫密碼
 repeatPass	Repeat password	确认密码	確認密碼
 passHint	Use at least 10 characters. The password stays in this browser and cannot be recovered.	至少 10 个字符。密码仅用于本地加密，无法找回。	至少 10 個字元。密碼僅用於本機加密，無法找回。
 exportBackup	Download backup	下载备份	下載備份

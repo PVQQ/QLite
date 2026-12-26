@@ -725,10 +725,9 @@ with sync_playwright() as pw:
     q('failoverGroup').select_option('manual')
     q('apply').click()
     assert page.evaluate("sample.options.failoverGroup==='manual'&&!sample.options.clients.includes('fd00')")
-    # Keep the RPC within the GL action payload limit.
-    q('exceptions').click()
-    q('direct').fill('a'*16384)
-    q('proxy').fill('b'*16384)
+    # The GL limit applies to the encoded bytes, not the character count.
+    tab('network')
+    q('remote').fill('例'*11000)
     q('apply').click()
     assert 'Too much data' in q('feedback').text_content()
     page.evaluate("sample.full=false;sample.status='off';mountView()")

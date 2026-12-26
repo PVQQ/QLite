@@ -407,7 +407,7 @@ function mount(host, request, language, readonly) {
   const fallback=o.mode==='custom'?' · '+t('fallback')+' → '+t(o.fallback):'';
   const dns=[];
   if(o.mode==='split'||(o.mode==='custom'&&(o.direct.trim()||o.fallback==='direct')))dns.push(t('direct')+' '+o.local);
-  const proxied=o.mode!=='custom'||o.proxy.trim()||o.fallback==='proxy';
+  const proxied=o.mode!=='custom'||o.proxy.trim()||o.fallback==='proxy'||o.clients.includes('global');
   if(proxied)dns.push(t('proxy')+' '+o.remote);
   text('status',t(state.status));el('status').dataset.state=state.status;
   show('statusInfo',!!o.selected);
@@ -617,7 +617,7 @@ function mount(host, request, language, readonly) {
  el('backupFile').onchange=()=>{
   el('unlockPass').value='';
   show('unlockRow',!!el('backupFile').files.length&&cryptoReady);
-  notify('backupNote');lock(false);
+  notify('backupNote');lock(busy);
  };
  const decode64=str=>Uint8Array.from(atob(str),c=>c.charCodeAt(0));
  function encode64(data){

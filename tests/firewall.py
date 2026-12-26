@@ -39,17 +39,29 @@ case "$line" in
     'nft delete table'*) [ -z "$STUCK" ] && [ -e "$LOG.table" ] || exit 1; rm -f "$LOG.table";;
     'nft list'*) exit 1;;
     'ip -4 -o addr show'*) echo '2: wan inet 203.0.113.9/24 scope global wan'; exit;;
+    'ip -4 rule show'*) [ ! -e "$LOG.rule" ] || echo '109: from all fwmark 0x40000000/0x40000000 lookup 19534'; exit 0;;
+    'ip -4 route show table 19534'*) [ ! -e "$LOG.route" ] || echo 'local default dev lo scope host'; exit 0;;
+    'ip -4 rule add'*) : >"$LOG.rule";;
+    'ip -4 rule del'*) rm -f "$LOG.rule";;
+    'ip -4 route add'*) : >"$LOG.route";;
+    'ip -4 route del'*) rm -f "$LOG.route";;
     'ip '*' show'*) exit;;
 esac
 printf '%s\n' "$line" >>"$LOG"
 """
 
 
-def run(cn=True, quic='false', udp='true', fail='', marker=None, tools=('nft', 'iptables', 'ip'), code=0, bridge=None, during=None, dev='br-lan'):
+def run(cn=True, quic='false', udp='true', fail='', marker=None, tools=('nft', 'iptables', 'ip'), code=0, bridge=None, during=None, dev='br-lan', devices='', clients=''):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         state = root / 'state'
         state.mkdir()
+        if devices or clients:
+            (state / 'devices').write_text(devices or dev)
+            (state / 'clients').write_text(clients)
+            if ' ' in devices:
+                (state / 'multi').touch()
+            shutil.copy(Path(__file__).resolve().parents[1] / 'root/usr/lib/q-lite/policy', root)
         if cn:
             (state / 'cn.nft').write_text('add element ip q_lite cn { 1.0.1.0-1.0.3.255 }\n')
         for name in tools:
@@ -80,6 +92,8 @@ def run(cn=True, quic='false', udp='true', fail='', marker=None, tools=('nft', '
             if re.match(r'ip -4 (rule|route) add', line):
                 assert line.replace(' add ', ' del ') in undone, line
         assert not list(root.glob('log.*')), 'rules left after down'
+        for name in ('devices', 'clients', 'multi'):
+            (state / name).unlink(missing_ok=True)
         assert not list(state.iterdir()), 'state left after down'
         return rules
 
@@ -217,6 +231,8 @@ def bridge_later(root, step):
 
 nft_only = ('nft', 'ip')
 for tools in (('nft', 'iptables', 'ip'), old, nft_only):
+    run(tools=tools, during=lost('rule'))
+    run(tools=tools, during=lost('route'))
     run(tools=tools, during=bridge_later, bridge='00')
 for tools in (('nft', 'iptables', 'ip'), old):
     run(tools=tools, during=busy)
@@ -253,3 +269,18 @@ def no_table(root, step):
 
 
 run(tools=old, udp='false', during=no_table)
+
+# Explicit client policy works ahead of the mainland bypass on every path.
+policy = 'ether 02:00:00:00:00:11 direct\nip 192.168.1.1/32 default\nip 192.168.1.0/24 global\nip6 2001:db8::/64 direct\n'
+rules = run(devices='br-lan br-guest.10', clients=policy)
+assert 'ip6 saddr' not in rules and 'iptables' not in rules
+assert 'iifname != { "br-lan", "br-guest.10" } return' in rules
+for chain in ('quic', 'clients', 'prerouting'):
+    ordered(rules, f'{chain} ether saddr 02:00:00:00:00:11 return', f'{chain} ip saddr 192.168.1.1/32 goto {chain}_default',
+            f'{chain} ip saddr 192.168.1.0/24 goto {chain}_global', f'{chain} goto {chain}_default')
+assert 'prerouting_global meta l4proto tcp dnat to 192.168.8.1:19536' in rules
+assert 'clients_global meta l4proto udp tproxy to 192.168.8.1:19537' in rules
+assert 'tcp dport { 19531,19532,19536 } drop' in rules and 'udp dport { 19532,19534,19537 } drop' in rules
+assert 'prerouting_default ip daddr @cn' in rules and 'prerouting_global ip daddr @cn' not in rules
+assert 'redirect to :19531' in run(clients='ip 192.168.1.0/24 direct\n')
+run(devices='br-lan br-guest', fail='tproxy#to', code=43)

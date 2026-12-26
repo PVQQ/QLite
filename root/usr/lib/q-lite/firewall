@@ -27,9 +27,10 @@ down() {
     kept=''
     if [ -s "$d/udp" ]; then
         dev=$(cat "$d/udp")
-        ip -4 rule del pref 109 fwmark "$mark" lookup "$table" 2>/dev/null || :
-        ip -4 route del local 0.0.0.0/0 dev lo table "$table" 2>/dev/null || :
-        if [ -f "$d/udp-nft" ] || remove ipt "$chain" PREROUTING -i "$dev" -p udp; then rm -f "$d/udp" "$d/udp-nft"
+        if [ -f "$d/udp-nft" ] || remove ipt "$chain" PREROUTING -i "$dev" -p udp; then
+            ip -4 rule del pref 109 fwmark "$mark" lookup "$table" 2>/dev/null || :
+            ip -4 route del local 0.0.0.0/0 dev lo table "$table" 2>/dev/null || :
+            rm -f "$d/udp" "$d/udp-nft"
         else kept=1; fi
     fi
     if [ -s "$d/table" ]; then
@@ -66,7 +67,12 @@ check() {
     fi
     if [ -s "$d/udp" ]; then
         dev=$(cat "$d/udp")
-        if bridged "$dev"; then return 1; fi
+        for each in $dev; do
+            if bridged "$each"; then return 1; fi
+        done
+        # netifd can flush the policy route without changing nft or iptables.
+        ip -4 rule show | grep -Eq '^109:.*fwmark 0x40000000(/0x40000000)? (lookup|table) 19534([[:space:]]|$)' || return 1
+        ip -4 route show table "$table" 2>/dev/null | grep -Eq '^local (default|0[.]0[.]0[.]0/0) dev lo([[:space:]]|$)' || return 1
         if [ ! -f "$d/udp-nft" ] && gone ipt -C PREROUTING -i "$dev" -p udp -j "$chain"; then return 1; fi
     fi
 }
@@ -89,7 +95,32 @@ case "$1" in
 esac
 case "$dev" in ''|*[!a-zA-Z0-9._-]*) exit 1;; esac
 case "$addr" in ''|*[!0-9.]*) exit 1;; esac
-if [ "$1" = guard ] && ! nft_works && command -v iptables >/dev/null; then
+ifaces="\"$dev\""
+devices=$dev
+nat_target='redirect to :'
+tcp_ports=19532
+udp_ports=19534
+advanced=''
+clients=clients
+pre=prerouting
+quic_chain=quic
+if [ -s "$d/clients" ] || [ -f "$d/multi" ]; then
+    advanced=1
+    . "${0%/*}/policy"
+    [ ! -f "$d/multi" ] || nat_target="dnat to $addr:"
+    if [ -s "$d/clients" ]; then
+        clients=clients_default
+        pre=prerouting_default
+        quic_chain=quic_default
+        if grep -q ' global$' "$d/clients"; then
+            tcp_ports='19532,19536'
+            udp_ports='19534,19537'
+        fi
+    fi
+fi
+if [ "$1" = guard ] && ! nft_works; then
+    [ -z "$advanced" ] || exit 45
+    command -v iptables >/dev/null || exit 1
     if flt -S Q_LITE_IN >/dev/null 2>&1 || flt -S Q_LITE_QUIC >/dev/null 2>&1 || nat -S Q_LITE_NAT >/dev/null 2>&1; then exit 1; fi
     # The file is empty for nft and names the LAN device for iptables.
     echo "$dev" >"$d/table"
@@ -115,10 +146,10 @@ table ip q_lite {
     type filter hook input priority -10; policy accept;
     iifname "lo" ip daddr $addr udp dport 19532 accept
     iifname "lo" ip daddr $addr tcp dport 19532 accept
-    ip daddr $addr tcp dport { 19531,19532 } ct status dnat iifname "$dev" accept
-    ip daddr $addr udp dport 19532 ct status dnat iifname "$dev" accept
-    ip daddr $addr tcp dport { 19531,19532 } drop
-    ip daddr $addr udp dport { 19532,19534 } drop
+    ip daddr $addr tcp dport { 19531,$tcp_ports } ct status dnat iifname $ifaces accept
+    ip daddr $addr udp dport 19532 ct status dnat iifname $ifaces accept
+    ip daddr $addr tcp dport { 19531,$tcp_ports } drop
+    ip daddr $addr udp dport { 19532,$udp_ports } drop
  }
 }
 NFT
@@ -132,19 +163,31 @@ fi
 [ -f "$d/table" ]
 # Exit code 44 names bridge filtering for the service. Codes below 5 come from
 # iptables. Acceleration may rely on the setting, so leave the change to the user.
-if [ "$udp" = true ] && bridged "$dev"; then exit 44; fi
+if [ "$udp" = true ]; then
+    for each in $devices; do
+        if bridged "$each"; then exit 44; fi
+    done
+fi
 # Look up the route for each address, not once at startup. Without a known exit
 # other than the LAN, replies could skip this router, so Xray keeps the traffic.
 # The lookup follows marks set so far. For UDP that is before the mangle table,
 # for TCP after it. It cannot see ip rules that select on the incoming interface.
-direct="ip daddr @cn fib daddr . mark oif exists fib daddr . mark oifname != \"$dev\""
+direct="ip daddr @cn fib daddr . mark oif exists fib daddr . mark oifname != $ifaces"
 block_quic() {
+    extra=''
+    if [ "$quic_chain" != quic ]; then
+        extra=$(dispatch ip quic) || return 1
+        extra="add rule ip q_lite quic iifname != $ifaces return
+$extra
+add rule ip q_lite quic_global udp dport 443 $2"
+    fi
     nft -f - <<NFT
 add chain ip q_lite quic { type filter hook $1; policy accept; }
 add rule ip q_lite quic fib daddr type local return
-add rule ip q_lite quic ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } return${3:+
-add rule ip q_lite quic $3 return}
-add rule ip q_lite quic iifname "$dev" udp dport 443 $2
+add rule ip q_lite quic ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } return${extra:+
+$extra}${3:+
+add rule ip q_lite $quic_chain $3 return}
+add rule ip q_lite $quic_chain iifname $ifaces udp dport 443 $2
 NFT
 }
 # Mainland QUIC that the kernel forwards itself needs no proxy. Let it pass if asked.
@@ -165,12 +208,15 @@ if [ "$quic" != true ]; then
         flt -I FORWARD 1 -i "$dev" -p udp --dport 443 -j Q_LITE_QUIC
         forward=443
     elif block 'prerouting priority -155' "$refuse" "$direct" 2>/dev/null; then :
-    elif block 'forward priority -155' "$refuse" "ip daddr @cn oifname != \"$dev\"" 2>/dev/null; then forward=443
+    elif block 'forward priority -155' "$refuse" "ip daddr @cn oifname != $ifaces" 2>/dev/null; then forward=443
     else block 'prerouting priority -155' drop "$direct"; fi
 fi
 # Firmware ships TPROXY for iptables, for nft, or for neither.
 tproxy=iptables
-if [ "$udp" = true ]; then
+if [ -n "$advanced" ]; then
+    # The iptables TPROXY fallback supports only one ingress and one socket.
+    tproxy=nft
+elif [ "$udp" = true ]; then
     try() {
         ipt -F Q_LITE_TRY; ipt -X Q_LITE_TRY
         ipt -N Q_LITE_TRY && ipt -A Q_LITE_TRY -p udp -j TPROXY --on-port 19534 --tproxy-mark "$mark"
@@ -180,15 +226,23 @@ if [ "$udp" = true ]; then
     ipt -X Q_LITE_TRY 2>/dev/null || :
 fi
 nft_udp() {
+    extra=''
+    if [ "$clients" != clients ]; then
+        extra=$(dispatch ip clients) || return 1
+        extra="$extra
+add rule ip q_lite clients_global meta l4proto udp tproxy to $addr:19537 meta mark set meta mark | ${mark%/*} accept
+add rule ip q_lite clients_global drop"
+    fi
     nft -f - <<NFT
 add chain ip q_lite clients { type filter hook prerouting priority -150; policy accept; }
-add rule ip q_lite clients iifname != "$dev" return
+add rule ip q_lite clients iifname != $ifaces return
 add rule ip q_lite clients meta l4proto != udp return
 add rule ip q_lite clients udp dport { 53, 67, 68${forward:+, $forward} } return
 add rule ip q_lite clients ip daddr { $addr, $(echo "$reserved" | sed 's/ /, /g') } return
-$1
-add rule ip q_lite clients meta l4proto udp tproxy to $addr:19534 meta mark set meta mark | ${mark%/*} accept
-add rule ip q_lite clients drop
+${extra:+$extra
+}$1
+add rule ip q_lite $clients meta l4proto udp tproxy to $addr:19534 meta mark set meta mark | ${mark%/*} accept
+add rule ip q_lite $clients drop
 NFT
 }
 if [ "$udp" = true ] && [ "$tproxy" = nft ]; then
@@ -197,14 +251,14 @@ if [ "$udp" = true ] && [ "$tproxy" = nft ]; then
     [ ! -s "$d/table" ] || exit 43
     if ip -4 rule show | grep -q '^109:' || [ -n "$(ip -4 route show table "$table" 2>/dev/null)" ]; then exit 1; fi
     touch "$d/udp-nft"
-    echo "$dev" >"$d/udp"
+    echo "$devices" >"$d/udp"
     ip -4 route add local 0.0.0.0/0 dev lo table "$table" 2>/dev/null || exit 43
     ip -4 rule add pref 109 fwmark "$mark" lookup "$table"
-    if [ -f "$d/cn" ] && nft_udp "add rule ip q_lite clients $direct return" 2>/dev/null; then echo udp >>"$d/cn"
+    if [ -f "$d/cn" ] && nft_udp "add rule ip q_lite $clients $direct return" 2>/dev/null; then echo udp >>"$d/cn"
     else nft_udp '' 2>/dev/null || exit 43; fi
 elif [ "$udp" = true ]; then
     if ipt -S "$chain" >/dev/null 2>&1 || ip -4 rule show | grep -q '^109:' || [ -n "$(ip -4 route show table "$table" 2>/dev/null)" ]; then exit 1; fi
-    echo "$dev" >"$d/udp"
+    echo "$devices" >"$d/udp"
     ip -4 route add local 0.0.0.0/0 dev lo table "$table" 2>/dev/null || exit 43
     ip -4 rule add pref 109 fwmark "$mark" lookup "$table"
     ipt -N "$chain"
@@ -242,17 +296,28 @@ if [ -s "$d/table" ]; then
     exit 0
 fi
 redirect() {
+    extra=''
+    if [ "$pre" != prerouting ]; then
+        extra=$(dispatch ip prerouting) || return 1
+        extra="$extra
+add rule ip q_lite prerouting_global udp dport 53 ${nat_target}19532
+add rule ip q_lite prerouting_global tcp dport 53 ${nat_target}19532
+add rule ip q_lite prerouting_global fib daddr type local return
+add rule ip q_lite prerouting_global ip daddr { $(echo "$reserved" | sed 's/ /, /g') } return
+add rule ip q_lite prerouting_global meta l4proto tcp ${nat_target}19536"
+    fi
     nft -f - <<NFT
 add chain ip q_lite prerouting { type nat hook prerouting priority -105; policy accept; }
-add rule ip q_lite prerouting iifname != "$dev" return
-add rule ip q_lite prerouting udp dport 53 redirect to :19532
-add rule ip q_lite prerouting tcp dport 53 redirect to :19532
-add rule ip q_lite prerouting fib daddr type local return
-add rule ip q_lite prerouting ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return
+add rule ip q_lite prerouting iifname != $ifaces return
+${extra:+$extra
+}add rule ip q_lite $pre udp dport 53 ${nat_target}19532
+add rule ip q_lite $pre tcp dport 53 ${nat_target}19532
+add rule ip q_lite $pre fib daddr type local return
+add rule ip q_lite $pre ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return
 $1
-add rule ip q_lite prerouting meta l4proto tcp redirect to :19531
+add rule ip q_lite $pre meta l4proto tcp ${nat_target}19531
 NFT
 }
 # Optional: the kernel forwards mainland TCP itself, after DNS is redirected.
-if [ -f "$d/cn" ] && redirect "add rule ip q_lite prerouting $direct return" 2>/dev/null; then echo tcp >>"$d/cn"
+if [ -f "$d/cn" ] && redirect "add rule ip q_lite $pre $direct return" 2>/dev/null; then echo tcp >>"$d/cn"
 else redirect ''; fi

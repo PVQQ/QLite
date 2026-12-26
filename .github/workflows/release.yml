@@ -30,9 +30,10 @@ jobs:
   release:
     if: github.ref == 'refs/heads/main' && github.event.repository.fork == false
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
       contents: write
+      actions: read
     env:
       TAG: ${{ inputs.tag }}
       EXPECTED_MIPS_SHA: ${{ inputs.mips_sha256 }}
@@ -42,6 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Check the target release before uploading
         env:
@@ -49,6 +51,11 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push" | jq -e '.workflow_runs[0].conclusion == "success"'
+          git log v0.5.1..HEAD --format='%an %ae %cn %ce %B' > "$RUNNER_TEMP/authors"
+          if grep -Eiq '[c]laude|[a]nthropic' "$RUNNER_TEMP/authors"; then exit 1; fi
+          if git grep -IiE '[c]laude|[a]nthropic' -- . ':(exclude)rules/*.dat' ':(exclude).github/workflows/attribution.yml'; then exit 1; fi
           # Only packages with a given SHA-256 are part of this release. The live
           # installer preserves the other platforms on their current versions.
           platforms=''
@@ -81,6 +88,7 @@ jobs:
         run: |
           set -euo pipefail
           sh scripts/check.sh
+          python3 -B tests/legacy_upgrade.py
           args=()
           for platform in $PLATFORMS; do
             python3 scripts/build.py --platform "$platform"
@@ -90,6 +98,9 @@ jobs:
           done
           python3 scripts/pin.py "$TAG" "${args[@]}" --output build/install.sh
           sh -n build/install.sh
+          for platform in $PLATFORMS; do
+            python3 -B scripts/verify_package.py --platform "$platform" --owner "$GITHUB_REPOSITORY_OWNER"
+          done
           git diff --exit-code -- install.sh
           git archive --format=tar.gz --prefix=QLite/ -o build/QLite-source.tar.gz HEAD
           cd build
@@ -102,7 +113,47 @@ jobs:
           (cd build && sha256sum -c SHA256SUMS)
           gh release view "$TAG" --json isDraft,targetCommitish |
             jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha'
+          gh release view "$TAG" --json body,name | jq -e '([.body,.name]|join(" ")|test("[c]laude|[a]nthropic";"i")|not)'
           gh release upload "$TAG" build/*
           # Only promote releases that include the MIPS package.
           case " $PLATFORMS " in *' mips '*) latest=true ;; *) latest=false ;; esac
           gh release edit "$TAG" --draft=false --latest="$latest"
+      - name: Download and compare all public assets
+        run: |
+          set -euo pipefail
+          python3 -B scripts/public_pins.py "$TAG" $PLATFORMS --owner "$GITHUB_REPOSITORY_OWNER"
+          sh -n install.sh
+          python3 -B tests/pin.py
+          python3 -B tests/preflight.py
+          git diff --check
+      - name: Prepare the installer update branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add install.sh README.md docs/install.md
+          git commit -m "Pin verified $TAG packages and refresh download links"
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/release/pin-$TAG"
+
+  installer-pr:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Open a pull request for the verified public downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! gh pr create --head "release/pin-$TAG" --base main --title "更新四平台安装与下载链接至 $TAG" --body "已从公开发布页重新下载并核对附件，安装脚本由校验通过的包生成。"; then
+            echo "::warning::Open the prepared PR manually if Actions cannot create pull requests."
+            echo "https://github.com/$GITHUB_REPOSITORY/compare/main...release/pin-$TAG?expand=1" >> "$GITHUB_STEP_SUMMARY"
+          fi
