@@ -74,7 +74,7 @@ sh install.sh
                     ok=True
                 elif s=='Q REMOVED':
                     print('已卸载，已删除 Q Lite 的设置和订阅。');ok=True
-                elif s.startswith('Q ERROR'):print(s,flush=True)
+                elif s.startswith(('Q ERROR','Q ROLLBACK','Q RESTORED')):print(s,flush=True)
             if proc.wait()!=0 or not ok:sys.exit('未收到完成确认，请根据上方信息检查设备。')
     finally:finish.set()
 if __name__=='__main__':

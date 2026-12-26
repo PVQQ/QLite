@@ -81,13 +81,19 @@ check() {
     elif [ -f "$d/table6" ] && list=$(nft -t list tables 2>/dev/null); then
         case "$list" in *'table ip6 q_lite'*) ;; *) return 1;; esac
     fi
-    if [ -s "$d/udp6" ] && gone tproxy -C "$(cat "$d/udp6")"; then return 1; fi
+    if [ -f "$d/udp6" ]; then
+        ip -6 rule show | grep -Eq '^109:.*fwmark 0x40000000(/0x40000000)? (lookup|table) 19534([[:space:]]|$)' || return 1
+        ip -6 route show table "$table" 2>/dev/null | grep -Eq '^local (default|::/0) dev lo([[:space:]]|$)' || return 1
+        if [ -s "$d/udp6" ] && gone tproxy -C "$(cat "$d/udp6")"; then return 1; fi
+    fi
 }
 # What the listeners need. The guard comes with the address, so that only packets
 # from our own rules ever reach them.
 listen() {
     index=$(cat "/sys/class/net/$dev/ifindex" 2>/dev/null) || return 1
-    if bridged "$dev"; then return 1; fi
+    for each in $devices; do
+        if bridged "$each"; then return 1; fi
+    done
     command -v nft >/dev/null && nft -c -f - 2>/dev/null <<NFT || return 1
 table ip6 q_lite_try {
  set s { type ipv6_addr; flags interval; }
@@ -103,7 +109,7 @@ table ip6 q_lite {
  set open { type inet_proto; }
  chain input {
     type filter hook input priority -10; policy accept;
-    ip6 daddr $own ct status dnat iifname "$dev" accept
+    ip6 daddr $own ct status dnat iifname $ifaces accept
     ip6 daddr $own drop
  }
 }
@@ -116,18 +122,26 @@ NFT
 # Keep IPv6 from going around the proxy. A refusal makes clients use IPv4 at once,
 # and replies to connections from outside may still leave.
 forward() {
+    extra=''
+    if [ "$forward" != forward ]; then
+        extra=$(dispatch ip6 forward) || return 1
+        extra="$extra
+add rule ip6 q_lite forward_global meta l4proto tcp $1
+add rule ip6 q_lite forward_global $2"
+    fi
     rules <<NFT
 add table ip6 q_lite
 add set ip6 q_lite cn { type ipv6_addr; flags interval; }
 add chain ip6 q_lite forward { type filter hook forward priority -155; policy accept; }
-add rule ip6 q_lite forward iifname != "$dev" return
-add rule ip6 q_lite forward oifname "$dev" return
+add rule ip6 q_lite forward iifname != $ifaces return
+add rule ip6 q_lite forward oifname $ifaces return
 add rule ip6 q_lite forward ct direction reply return
 add rule ip6 q_lite forward ip6 daddr $own drop
 add rule ip6 q_lite forward ip6 daddr { $near } return
-add rule ip6 q_lite forward ip6 daddr @cn return
-add rule ip6 q_lite forward meta l4proto tcp $1
-add rule ip6 q_lite forward $2
+${extra:+$extra
+}add rule ip6 q_lite $forward ip6 daddr @cn return
+add rule ip6 q_lite $forward meta l4proto tcp $1
+add rule ip6 q_lite $forward $2
 NFT
 }
 # Without a listener, clients have to ask the IPv4 resolver. A TCP reset would not
@@ -135,41 +149,64 @@ NFT
 refuse_dns() {
     rules <<NFT
 add chain ip6 q_lite dns { type filter hook input priority -10; policy accept; }
-add rule ip6 q_lite dns iifname "$dev" udp dport 53 $1
-add rule ip6 q_lite dns iifname "$dev" tcp dport 53 $1
+add rule ip6 q_lite dns iifname $ifaces udp dport 53 $1
+add rule ip6 q_lite dns iifname $ifaces tcp dport 53 $1
 NFT
 }
 # The set called open holds the protocols that the node can take. It starts empty.
 take_dns() {
+    extra=''
+    if [ "$pre" != prerouting ]; then
+        extra=$(dispatch ip6 prerouting) || return 1
+        extra="$extra
+add rule ip6 q_lite prerouting_global udp dport 53 dnat to [$own]:19532
+add rule ip6 q_lite prerouting_global tcp dport 53 dnat to [$own]:19532"
+    fi
     rules <<NFT
 add chain ip6 q_lite prerouting { type nat hook prerouting priority -105; policy accept; }
-add rule ip6 q_lite prerouting iifname != "$dev" return
-add rule ip6 q_lite prerouting udp dport 53 dnat to [$own]:19532
-add rule ip6 q_lite prerouting tcp dport 53 dnat to [$own]:19532
+add rule ip6 q_lite prerouting iifname != $ifaces return
+${extra:+$extra
+}add rule ip6 q_lite $pre udp dport 53 dnat to [$own]:19532
+add rule ip6 q_lite $pre tcp dport 53 dnat to [$own]:19532
 NFT
 }
 take_tcp() {
+    extra=''
+    if [ "$pre" != prerouting ]; then
+        extra="add rule ip6 q_lite prerouting_global fib daddr type local return
+add rule ip6 q_lite prerouting_global ip6 daddr { $near } return
+add rule ip6 q_lite prerouting_global meta l4proto != @open return
+add rule ip6 q_lite prerouting_global meta l4proto tcp dnat to [$own]:19536"
+    fi
     rules <<NFT
-add rule ip6 q_lite prerouting fib daddr type local return
-add rule ip6 q_lite prerouting ip6 daddr { $near } return
-add rule ip6 q_lite prerouting ip6 daddr @cn return
-add rule ip6 q_lite prerouting meta l4proto != @open return
-add rule ip6 q_lite prerouting meta l4proto tcp dnat to [$own]:19531
+${extra:+$extra
+}add rule ip6 q_lite $pre fib daddr type local return
+add rule ip6 q_lite $pre ip6 daddr { $near } return
+add rule ip6 q_lite $pre ip6 daddr @cn return
+add rule ip6 q_lite $pre meta l4proto != @open return
+add rule ip6 q_lite $pre meta l4proto tcp dnat to [$own]:19531
 NFT
 }
 # QUIC that is not allowed passes by here and is refused where it would be forwarded.
 clients() {
+    extra=''
+    if [ "$client_chain" != clients ]; then
+        extra=$(dispatch ip6 clients) || return 1
+        extra="$extra
+add rule ip6 q_lite clients_global meta l4proto udp tproxy to [$own]:19537 meta mark set meta mark | ${mark%/*}"
+    fi
     rules <<NFT
 add chain ip6 q_lite clients { type filter hook prerouting priority -151; policy accept; }
-add rule ip6 q_lite clients iifname != "$dev" return
+add rule ip6 q_lite clients iifname != $ifaces return
 add rule ip6 q_lite clients meta l4proto != udp return
 add rule ip6 q_lite clients meta l4proto != @open return
 add rule ip6 q_lite clients ct direction reply return
 add rule ip6 q_lite clients udp dport { 53, 546, 547${quic:+, $quic} } return
 add rule ip6 q_lite clients fib daddr type local return
 add rule ip6 q_lite clients ip6 daddr { $near } return
-add rule ip6 q_lite clients ip6 daddr @cn return
-add rule ip6 q_lite clients meta l4proto udp $1 meta mark set meta mark | ${mark%/*}
+${extra:+$extra
+}add rule ip6 q_lite $client_chain ip6 daddr @cn return
+add rule ip6 q_lite $client_chain meta l4proto udp $1 meta mark set meta mark | ${mark%/*}
 NFT
 }
 take_udp() {
@@ -178,8 +215,8 @@ take_udp() {
     if ip -6 route add local ::/0 dev lo table "$table" 2>/dev/null && ip -6 rule add pref 109 fwmark "$mark" lookup "$table" 2>/dev/null; then
         if clients "tproxy to [$own]:19534"; then return 0; fi
         # Many routers have TPROXY for iptables only. nft then picks the packets.
-        echo "$dev" >"$d/udp6"
-        if tproxy -A "$dev" 2>/dev/null; then
+        if [ -z "$advanced" ]; then echo "$dev" >"$d/udp6"; fi
+        if [ -z "$advanced" ] && tproxy -A "$dev" 2>/dev/null; then
             if clients ''; then return 0; fi
             tproxy -D "$dev" 2>/dev/null || return 1
         fi
@@ -231,6 +268,21 @@ case "$1" in
  *) exit 1;;
 esac
 case "$dev" in ''|*[!a-zA-Z0-9._-]*) exit 1;; esac
+ifaces="\"$dev\""
+devices=$dev
+advanced=''
+pre=prerouting
+forward=forward
+client_chain=clients
+if [ -s "$d/clients" ] || [ -f "$d/multi" ]; then
+    advanced=1
+    . "${0%/*}/policy"
+    if [ -s "$d/clients" ] && [ -f "$d/lan6" ] && [ "${mode:-}" != block ]; then
+        pre=prerouting_default
+        forward=forward_default
+        client_chain=clients_default
+    fi
+fi
 if [ "$1" = listen ]; then
     if listen; then exit 0; fi
     exit 1
@@ -251,6 +303,10 @@ block() {
 }
 if ! block; then
     down || exit 1
+    if [ ! -e /proc/net/if_inet6 ]; then echo off >"$d/ipv6"; exit 0; fi
+    # The ip6tables fallback protects only one LAN. Never present that as
+    # protection of the entire selected set.
+    [ ! -f "$d/multi" ] || exit 45
     code=0
     old || code=$?
     if [ "$code" = 0 ]; then rm -f "$d/busy6"; echo block >"$d/ipv6"; exit 0; fi
@@ -265,7 +321,7 @@ if ! block; then
     exit 0
 fi
 echo block >"$d/ipv6"
-if [ "$mode" = proxy ] && [ -f "$d/lan6" ] && take_tcp; then
+if { [ "$mode" = proxy ] || [ "$mode" = auto ]; } && [ -f "$d/lan6" ] && take_tcp; then
     echo node >"$d/ipv6"
     ranges || :
     if [ "$udp" = true ]; then take_udp || :; fi

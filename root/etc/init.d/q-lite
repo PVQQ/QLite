@@ -7,8 +7,49 @@ boot() {
     start boot
 }
 
+# Do not touch another start, even if an earlier stop took longer than
+# expected. A stale PID (including an unrelated process that reused it) is
+# not a live supervisor.
+qlite_alive() {
+    local owner
+    [ -s /var/run/q-lite/pid ] || return 1
+    read -r owner </var/run/q-lite/pid || return 1
+    case "$owner" in ''|0|1|*[!0-9]*) return 1;; esac
+    kill -0 "$owner" 2>/dev/null || return 1
+    [ -r "/proc/$owner/cmdline" ] || return 0
+    tr '\000' '\n' <"/proc/$owner/cmdline" | grep -Fxq /usr/lib/q-lite/run
+}
+
+# Match all fields before each signal. Never signal by process name alone.
+qlite_orphan() {
+    local stamp
+    [ -s /var/run/q-lite/core.pid ] || return 1
+    read -r child stamp </var/run/q-lite/core.pid || return 1
+    case "$child" in ''|0|1|*[!0-9]*) return 1;; esac
+    case "$stamp" in ''|*[!0-9]*) return 1;; esac
+    [ "$(readlink "/proc/$child/exe")" = /usr/lib/q-lite/xray ] &&
+        [ "$(tr '\000' ' ' <"/proc/$child/cmdline")" = '/usr/lib/q-lite/xray run -config /var/run/q-lite/config.json ' ] &&
+        [ "$(awk '{print $22}' "/proc/$child/stat")" = "$stamp" ]
+} 2>/dev/null
+
+qlite_recover() {
+    local child n=0
+    qlite_alive && return 1
+    if qlite_orphan; then
+        kill "$child" 2>/dev/null || :
+        while qlite_orphan && [ "$n" -lt 3 ]; do sleep 1; n=$((n+1)); done
+        if qlite_orphan; then kill -KILL "$child" 2>/dev/null || :; fi
+    fi
+    qlite_alive && return 1
+    if [ -f /var/run/q-lite/standby.pending ]; then
+        /usr/lib/q-lite/control switch-failed || rm -f /var/run/q-lite/standby.pending
+    fi
+    rm -f /var/run/q-lite/core.pid /var/run/q-lite/pid /var/run/q-lite/standby /var/run/q-lite/again
+}
+
 start_service() {
     [ -s /etc/q-lite/state.json ] || return 1
+    if ! qlite_alive; then qlite_recover || return 1; fi
     procd_open_instance
     procd_set_param command /usr/lib/q-lite/run "${1:-manual}"
     procd_set_param term_timeout 12
@@ -18,10 +59,11 @@ start_service() {
 
 service_stopped() {
     local n=0 six
-    while [ -e /var/run/q-lite/pid ] && [ "$n" -lt 8 ]; do
+    while qlite_alive && [ "$n" -lt 13 ]; do
         sleep 1
         n=$((n+1))
     done
+    qlite_recover || return 1
     # Another program may hold the iptables lock for a while.
     n=0
     until { six=0; /usr/lib/q-lite/firewall6 down || six=1; /usr/lib/q-lite/firewall down && [ "$six" = 0 ]; } || [ "$n" -ge 5 ]; do

@@ -21,7 +21,7 @@ func writeBypass(asset string, s engine.Settings) {
 	if s.Mode == "split" {
 		file, _ = os.ReadFile(asset + "/geoip.dat")
 	}
-	if s.IPv6 == "proxy" {
+	if s.IPv6 == "proxy" || s.IPv6 == "auto" {
 		set := "flush set ip6 q_lite cn\n"
 		if ranges, err := s.KernelRanges(file, true); err == nil && len(ranges) > 0 {
 			set += nftElements("ip6", ranges)

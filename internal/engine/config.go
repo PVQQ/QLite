@@ -10,20 +10,24 @@ import (
 )
 
 type Settings struct {
-	Selected string `json:"selected"`
-	Mode     string `json:"mode"`
-	Local    string `json:"local"`
-	Remote   string `json:"remote"`
-	Direct   string `json:"direct"`
-	Proxy    string `json:"proxy"`
-	Default  string `json:"fallback"`
-	IPv6     string `json:"ipv6"` // what happens to IPv6 from the LAN: block, proxy or direct
-	QUIC     bool   `json:"quic"`
-	UDP      bool   `json:"udp"`
-	DNSTCP   bool   `json:"dnsTCP"`
-	Failover bool   `json:"failover"`
-	Boot     bool   `json:"boot"`
-	Delay    int    `json:"delay"`
+	Selected      string `json:"selected"`
+	Mode          string `json:"mode"`
+	Local         string `json:"local"`
+	Remote        string `json:"remote"`
+	Direct        string `json:"direct"`
+	Proxy         string `json:"proxy"`
+	Default       string `json:"fallback"`
+	IPv6          string `json:"ipv6"` // block, proxy, auto or direct
+	QUIC          bool   `json:"quic"`
+	UDP           bool   `json:"udp"`
+	DNSTCP        bool   `json:"dnsTCP"`
+	Failover      bool   `json:"failover"`
+	FailoverGroup string `json:"failoverGroup"`
+	FailoverFast  bool   `json:"failoverFast"`
+	LANs          string `json:"lans"`
+	Clients       string `json:"clients"`
+	Boot          bool   `json:"boot"`
+	Delay         int    `json:"delay"`
 
 	// How subscriptions and rules are fetched: auto, proxy or direct. The rest is
 	// for the full profile. Days between updates, 0 for none, and the
@@ -40,6 +44,7 @@ type Settings struct {
 // does not depend on.
 func (s Settings) Without(p Settings) Settings {
 	s.Boot, s.Delay = p.Boot, p.Delay
+	s.FailoverGroup, s.FailoverFast = p.FailoverGroup, p.FailoverFast
 	s.Fetch, s.NodesEvery, s.GeoEvery, s.Hour, s.GeositeURL, s.GeoIPURL = p.Fetch, p.NodesEvery, p.GeoEvery, p.Hour, p.GeositeURL, p.GeoIPURL
 	return s
 }
@@ -86,7 +91,10 @@ func (s Settings) Valid() bool {
 			return false
 		}
 	}
-	if s.IPv6 != "block" && s.IPv6 != "proxy" && s.IPv6 != "direct" {
+	if !s.ValidPolicy() || (!Full && (s.FailoverGroup != "" || s.FailoverFast)) {
+		return false
+	}
+	if s.IPv6 != "auto" && s.IPv6 != "block" && s.IPv6 != "proxy" && s.IPv6 != "direct" {
 		return false
 	}
 	if s.Fetch != "auto" && s.Fetch != "proxy" && s.Fetch != "direct" || s.Hour < 0 || s.Hour > 23 || s.NodesEvery < 0 || s.NodesEvery > 30 || s.GeoEvery < 0 || s.GeoEvery > 30 {
@@ -117,7 +125,7 @@ func (s Settings) QUICRule() string {
 // custom mode sends every domain direct, so that nothing would ever use it.
 func (s Settings) ProxyDNS() string {
 	switch {
-	case s.Mode == "custom" && s.Default != "proxy" && len(strings.Fields(s.Proxy)) == 0:
+	case s.Mode == "custom" && s.Default != "proxy" && len(strings.Fields(s.Proxy)) == 0 && !strings.Contains(s.Clients, "global"):
 		return "off"
 	case s.UDP && !s.DNSTCP:
 		return "udp"

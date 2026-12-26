@@ -46,7 +46,7 @@ for tier in ('lite', 'full'):
             d = Path(tmp)
             (d / 'archive').write_bytes(blob)
             script = f'set -eu\ntier={tier}\narchive=archive\nfail() {{ exit 1; }}\n' + extract + '\n' + setup
-            subprocess.run(['sh', '-c', script], input=blob, cwd=d, check=True, timeout=10)
+            subprocess.run(['sh', '-c', script, 'setup', 'locked'], input=blob, cwd=d, check=True, timeout=10)
             pkg = d / 'pkg'
             assert (pkg / 'full').is_file() == (tier == 'full')
             assert (d / 'full').exists() == (tier == 'full')

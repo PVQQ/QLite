@@ -16,10 +16,10 @@ script = (Path(__file__).resolve().parents[1] / 'root/usr/lib/q-lite/run').read_
 assert not re.search(r'\bread\b[^\n]*<"?/proc/sys', script)
 log = 'echo "${0##*/} $*" >>"$LOG"\n'
 stubs = {
-    'bin/ubus': 'echo {}\n',
+    'bin/ubus': '[ ! -e missing ] || exit 1; echo {}\n',
     # The LAN is down while a file called nolan exists.
-    'bin/ip': '[ -e nolan ] || echo "    inet 127.0.0.1/8 scope global br-lan"\n',
-    'bin/jsonfilter': 'case "$*" in *l3_device*) echo br-lan;; *) echo 127.0.0.1;; esac\n',
+    'bin/ip': 'case "$*" in *"route show default"*) [ ! -e uplink ] || echo "default via 127.0.0.2 dev br-lan"; exit 0;; esac; [ -e nolan ] || echo "    inet 127.0.0.1/8 scope global br-lan"\n',
+    'bin/jsonfilter': 'case "$*" in *l3_device*) if [ -e move ]; then echo br-guest; else echo br-lan; fi;; *) if [ -e move ]; then echo 127.0.0.2; else echo 127.0.0.1; fi;; esac\n',
     # With LOSE=once, the rules are missing until they are set a second time, as after
     # a restart of fw3. With LOSE=always they cannot be set again.
     'lib/firewall': log.replace('echo', '[ "$1" = check ] || echo') + 'case "$1" in up) [ "$LOSE" != always ] || [ "$(grep -c "firewall up" "$LOG")" = 1 ] || exit 1; exit "$UP";; down) [ "$LOSE" != signal ] || ! grep -q "firewall up" "$LOG" || kill -USR1 "$PPID";; check) case "$LOSE" in once) [ "$(grep -c "firewall up" "$LOG")" -ge 2 ];; always) exit 1;; esac;; esac\n',
@@ -33,18 +33,19 @@ fi
 listen) [ -z "$NOSIX" ] || exit 1; : >table6; echo "$2 $(cat number6 2>/dev/null)" >lan6;;
 up) [ ! -e taken6 ] || { rm taken6; exit 4; }
     if [ "$3" = direct ]; then rm -f table6 lan6; else : >table6; fi
-    echo "$3" >ipv6;;
+    if [ -f unprotected ]; then echo off >ipv6; elif [ "$3" = auto ]; then echo node >ipv6; else echo "$3" >ipv6; fi;;
 down) rm -f table6 lan6 ipv6 lost6;;
 check) [ -e ipv6 ] && [ ! -e lost6 ];;
 ranges) [ ! -e stuck6 ] || { rm stuck6; exit 1; };;
 esac
 """,
-    'lib/control': log + 'case "$1" in render) [ "${3-}" = tcp ] && DNS=tcp; echo "/rules true false 0 $DNS ${FAILOVER:-false} ${SIX:-direct}";; probe) exit "$PROBE";; probe6) [ ! -e no6 ];; esac\n',
+    'lib/control': 'if [ "$1" = lans ]; then echo "${LANS:-lan}"; exit 0; fi\n' + log + 'case "$1" in switch-done) [ ! -e failed ] && mv standby.pending standby;; switch-failed) rm -f standby.pending;; render) [ "${3-}" = tcp ] && DNS=tcp; echo "/rules true false 0 $DNS ${FAILOVER:-false} ${SIX:-direct}";; probe) exit "$PROBE";; probe6) [ ! -e no6 ];; esac\n',
 }
 # Holds the real ports, so a core that is still running makes the next one fail.
 core = """#!/usr/bin/env python3
 import os, signal, socket, threading, time
 open(os.environ['LOG'], 'a').write('xray\\n')
+open("child.pid", "w").write(str(os.getpid()))
 keep = []
 for kind, ports in ((socket.SOCK_STREAM, (19531, 19532, 19533)), (socket.SOCK_DGRAM, (19532, 19534))):
     for port in ports:
@@ -143,7 +144,7 @@ def check(proc, state, events, case, wait, kill, during=None):
     assert proc.wait(10) == 0
     time.sleep(0.2)
     assert not shells(proc.pid), (case, 'background check still running')
-    assert not any((state / name).exists() for name in ('relay', 'servers.json', 'pid', 'lan', 'dns', 'config.json', 'cn.nft', 'standby', 'again', 'api', 'outbounds.json', 'cn6.nft', 'lan6', 'table6', 'ipv6'))
+    assert not any((state / name).exists() for name in ('core.pid', 'lanlost', 'devices', 'clients', 'multi', 'standby.pending', 'relay', 'servers.json', 'pid', 'lan', 'dns', 'config.json', 'cn.nft', 'standby', 'again', 'api', 'outbounds.json', 'cn6.nft', 'lan6', 'table6', 'ipv6'))
     return mode, [c for c in calls if 'down' not in c]
 
 
@@ -158,7 +159,7 @@ def wide(limit='16777216'):
     return {name: [*value.split()[:2], limit] for name, value in usual.items()}
 
 
-def run(dns, probe, up=0, six='', nosix='', lose='', full=True, iptables=False, wait=0, kill=False, failover=False, updates=False, memory=900000, before=None, during=None, after=None):
+def run(dns, probe, up=0, six='', nosix='', lose='', full=True, iptables=False, wait=0, kill=False, failover=False, updates=False, memory=900000, before=None, during=None, after=None, custom=False):
     ports_free()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -177,8 +178,10 @@ def run(dns, probe, up=0, six='', nosix='', lose='', full=True, iptables=False, 
             (state / 'table').write_text('br-lan')
         # BusyBox can prefer its own ip command over the one in PATH.
         assert script.startswith('#!/bin/sh\n')
-        path.write_text(script.replace('#!/bin/sh\n', f'#!/bin/sh\nip() {{ {root}/bin/ip "$@"; }}\n', 1).replace('/usr/lib/q-lite', str(root / 'lib')).replace('/var/run/q-lite', str(state))
+        body = script.replace('step*5', 'step*1') if custom else script
+        path.write_text(body.replace('#!/bin/sh\n', f'#!/bin/sh\nip() {{ {root}/bin/ip "$@"; }}\n', 1).replace('/usr/lib/q-lite', str(root / 'lib')).replace('/var/run/q-lite', str(state))
                         .replace('-ge 60', '-ge 1' if updates else '-ge 60').replace('sleep 30', 'sleep 2').replace('step=6', 'step=2').replace('/proc/sys/net/ipv4', str(root / 'net')).replace('/proc/meminfo', str(root / 'meminfo')))
+        path.chmod(0o755)
         (root / 'net').mkdir()
         for name, value in usual.items():
             (root / 'net' / name).write_text(value)
@@ -186,7 +189,7 @@ def run(dns, probe, up=0, six='', nosix='', lose='', full=True, iptables=False, 
         if before:
             state.mkdir()
             before(root)
-        env = dict(os.environ, PATH=f'{root}/bin:{os.environ["PATH"]}', LOG=str(events), DNS=dns, PROBE=str(probe), UP=str(up), SIX=six, NOSIX=nosix, LOSE=lose, FAILOVER=str(failover).lower())
+        env = dict(os.environ, PATH=f'{root}/bin:{os.environ["PATH"]}', LOG=str(events), LANS='guest' if custom else 'lan', DNS=dns, PROBE=str(probe), UP=str(up), SIX=six, NOSIX=nosix, LOSE=lose, FAILOVER=str(failover).lower())
         proc = subprocess.Popen([*shell, str(path), 'manual'], env=env, stderr=subprocess.DEVNULL, start_new_session=True)
         try:
             got = check(proc, state, events, (dns, probe), wait, kill, during and (lambda: during(root)))
@@ -202,8 +205,70 @@ def run(dns, probe, up=0, six='', nosix='', lose='', full=True, iptables=False, 
             proc.wait()
 
 
+def interrupted_switch():
+    """Exercise the real procd stop handler after a killed supervisor."""
+    init = (Path(__file__).resolve().parents[1] / 'root/etc/init.d/q-lite').read_text()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        lib, state = root / 'lib', root / 'state'
+        lib.mkdir()
+        state.mkdir()
+        handler = root / 'init'
+        # A live owner should outlast the stop deadline, even in a fast test.
+        handler.write_text(init.replace('/usr/lib/q-lite', str(lib)).replace('/var/run/q-lite', str(state))
+                           .replace(' -lt 13', ' -lt 0') + '\nservice_stopped\n')
+        for name in ('control', 'firewall', 'firewall6'):
+            path = lib / name
+            path.write_text('#!/bin/sh\necho "$*" >>actions\n' + (
+                '[ ! -e broken ] && rm -f standby.pending\n' if name == 'control' else 'exit 0\n'))
+            path.chmod(0o755)
+
+        def stop():
+            return subprocess.run([*shell, handler], cwd=state, timeout=8).returncode
+
+        pid, pending = state / 'pid', state / 'standby.pending'
+        (state / 'status').write_text('starting')
+        pending.write_text('pending')
+        (lib / 'run').write_text('while :; do sleep 1; done\n')
+        owner = subprocess.Popen([*shell, lib / 'run', 'manual'], start_new_session=True)
+        try:
+            pid.write_text(f'{owner.pid}\n')
+            assert stop() != 0 and pending.exists() and not (state / 'actions').exists()
+        finally:
+            os.killpg(owner.pid, signal.SIGKILL)
+            owner.wait()
+        # Orphaned marker with a reused PID. Never signal this process.
+        pid.write_text(f'{os.getpid()}\n')
+        marker = state / 'core.pid'
+        marker.write_text(f"{os.getpid()} {Path(f'/proc/{os.getpid()}/stat').read_text().split()[21]}\n")
+        assert stop() == 0 and not pending.exists() and not pid.exists() and not marker.exists()
+        assert (state / 'actions').read_text().splitlines() == ['switch-failed', 'down', 'down']
+        assert (state / 'status').read_text().strip() == 'off'
+        # A damaged pending file cannot be decoded, but must not block restart.
+        (state / 'broken').touch()
+        pending.write_text('{')
+        pid.write_text('bad\n')
+        assert stop() == 0 and not pending.exists()
+
+        # A binary with the correct executable and arguments still needs its
+        # recorded start time to match before an orphan may be stopped.
+        shutil.copy('/bin/sh', lib / 'xray')
+        (state / 'run').write_text('while :; do sleep 1; done')
+        child = subprocess.Popen([lib / 'xray', 'run', '-config', state / 'config.json'], cwd=state)
+        try:
+            stamp = Path(f'/proc/{child.pid}/stat').read_text().split()[21]
+            marker.write_text(f'{child.pid} 0\n')
+            assert stop() == 0 and child.poll() is None
+            marker.write_text(f'{child.pid} {stamp}\n')
+            assert stop() == 0 and child.wait(3) == -signal.SIGTERM
+        finally:
+            child.kill()
+            child.wait()
+
+
 # Routers use BusyBox, which treats signals differently from other shells.
 for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []):
+    interrupted_switch()
     render, guard, up = 'control render 127.0.0.1', 'firewall guard br-lan 127.0.0.1 true false', 'firewall up br-lan 127.0.0.1 true false'
     # Traffic is taken over only after the probe, and never while a second core is starting.
     assert run('udp', 0) == ('udp', [render, guard, 'xray', 'control probe', up])
@@ -211,7 +276,7 @@ for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []
     for dns in ('tcp', 'off'):
         assert run(dns, 1) == (dns, [render, guard, 'xray', up]), dns
     # The reason for a refused start reaches the page.
-    for code, status in ((43, 'tproxy'), (44, 'bridge'), (1, 'firewall'), (3, 'firewall'), (4, 'firewall')):
+    for code, status in ((43, 'tproxy'), (44, 'bridge'), (45, 'policy'), (1, 'firewall'), (3, 'firewall'), (4, 'firewall')):
         got, calls = run('tcp', 0, up=code)
         assert got == status and calls[-1].startswith('firewall down'), (code, got, calls)
     # Another node: the core starts again while the rules stay.
@@ -246,6 +311,9 @@ for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []
                 for name in names:
                     (root / 'state' / name).touch()
             return before
+        assert run('tcp', 0, six='auto', before=touch('no6'))[1][-2:] == ['control probe6', 'firewall6 node false']
+        if Path('/proc/net/if_inet6').exists():
+            assert run('tcp', 0, six='auto', before=touch('unprotected'))[0] == 'ipv6Unavailable'
         # A core that cannot have the listeners starts once more without them.
         assert run('tcp', 0, six='proxy', before=touch('dead6')) == ('tcp', [listen, render, guard, 'xray', render, 'xray', up, up6.format('proxy')])
         # If the rules could not be set, the background check does it, also on Lite.
@@ -305,6 +373,65 @@ for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []
             return calls
         assert next6(no6=1) == [render, 'firewall6 node false', 'firewall6 ranges', 'xray', 'xray six', 'control probe6', 'firewall6 node false']
         assert next6(stuck6=1) == [render, 'firewall6 node false', 'firewall6 ranges', 'firewall6 down', render, up6.format('proxy'), 'xray']
+    # Switch state becomes visible only after the new child listens.
+    def pending(root):
+        state = root / 'state'
+        (state / 'standby.pending').write_text('2')
+        switch(dns='tcp')(root)
+        assert (state / 'standby').read_text() == '2'
+    assert run('tcp', 0, during=pending)[1][-1] == 'control switch-done'
+
+    def failed_switch(root):
+        state = root / 'state'
+        for name in ('standby.pending', 'failed', 'again'):
+            (state / name).touch()
+        os.kill(int((state / 'pid').read_text()), signal.SIGUSR1)
+    got, calls = run('tcp', 0, during=failed_switch, wait=8)
+    assert got == 'core' and calls[-1] == 'control switch-failed', calls
+
+    # A changed bridge and IPv4 address require new sockets and fresh guards.
+    def moved(root):
+        state = root / 'state'
+        (state / 'move').touch()
+        for _ in range(110):
+            if (state / 'lan').is_file() and (state / 'lan').read_text().strip() == '127.0.0.2':
+                assert (state / 'devices').read_text().strip() == 'br-guest'
+                return
+            time.sleep(0.1)
+        raise AssertionError((root / 'log').read_text())
+    assert run('tcp', 0, during=moved)[1][-1] == 'firewall up br-guest 127.0.0.2 true false'
+
+    # An upstream or permanently missing network can never keep its old
+    # interception rules. A brief netifd outage needs no restart.
+    def temporary(root):
+        missing = root / 'state/missing'
+        missing.touch()
+        time.sleep(2)
+        missing.unlink()
+        time.sleep(2)
+    assert run('tcp', 0, custom=True, during=temporary)[1].count('xray') == 1
+    for event, timeout in [('uplink', 4), ('missing', 11)]:
+        def disconnected(root):
+            (root / 'state' / event).touch()
+        got, calls = run('tcp', 0, custom=True, during=disconnected, wait=timeout)
+        assert got == 'lan' and calls[-1] == 'firewall down', (event, calls)
+
+    # Brief child crashes keep the same rules. A persistent crash loop stops.
+    def crash(root):
+        state = root / 'state'
+        for count in range(1, 5):
+            os.kill(int((state / 'child.pid').read_text()), signal.SIGKILL)
+            if count == 4:
+                break
+            for _ in range(90):
+                if (root / 'log').read_text().splitlines().count('xray') > count and (state / 'status').read_text().strip() == 'running':
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError((root / 'log').read_text())
+    got, calls = run('tcp', 0, during=crash, wait=3)
+    assert got == 'core' and calls.count('xray') == 4 and calls.count(guard) == calls.count(up) == 1, calls
+
     # Rules cleared by a firewall restart come back while the same core keeps running.
     assert run('udp', 1, lose='once', wait=7) == ('tcp-after-probe', [render, guard, 'xray', 'control probe', render + ' tcp', 'xray', up, guard, up])
     assert run('tcp', 0, lose='once', wait=7) == ('tcp', [render, guard, 'xray', up, guard, up])

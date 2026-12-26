@@ -46,7 +46,10 @@ func failoverState(t *testing.T, count int) *fixture {
 		t.Fatal("store")
 	}
 	full, oldTest, oldStarts, oldReach, oldLaunch, oldReplace, oldDNS := engine.Full, testNodes, starts, reachable, relaunch, replaceOutbounds, answersDNS
+	oldRestore := restoreOutbounds
+	restoreOutbounds = func(engine.Profile) {}
 	t.Cleanup(func() {
+		restoreOutbounds = oldRestore
 		engine.Full, testNodes, starts, reachable, relaunch, replaceOutbounds, answersDNS = full, oldTest, oldStarts, oldReach, oldLaunch, oldReplace, oldDNS
 	})
 	answersDNS = func() bool { f.calls = append(f.calls, "dns"); return f.dns }
@@ -93,6 +96,10 @@ func (f *fixture) pass(t *testing.T) string {
 	f.calls, f.batches = nil, nil
 	if err := watch(); err != nil {
 		t.Fatal(err)
+	}
+	// Simulate the wrapper's positive acknowledgment after the core starts.
+	if switchPending() && switchFinished(true) != nil {
+		t.Fatal("no switch acknowledgment")
 	}
 	s, err := read()
 	if err != nil {
@@ -472,5 +479,161 @@ func TestUseAndTry(t *testing.T) {
 	b, _ := json.Marshal(summary(s))
 	if !strings.Contains(string(b), `"full":false`) || !strings.Contains(string(b), `"standby":""`) {
 		t.Fatal(string(b))
+	}
+}
+
+func TestSwitchAcknowledgment(t *testing.T) {
+	f := failoverState(t, 2)
+	f.up["n1"] = true
+	if err := watch(); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := read()
+	event := lastSwitch()
+	if s.forRender().Node.Name != "n1" || s.inUse().Node.Name != "n0" || summary(s)["standby"] != "" ||
+		event.Result != "pending" || event.Reason != "failover" || event.At == 0 {
+		t.Fatal("pending switch advertised as active", event)
+	}
+	if err := watch(); err != nil || len(f.calls) != 1 {
+		t.Fatal("duplicate relaunch while switching", f.calls)
+	}
+	if switchFinished(false) != nil || switchPending() || s.forRender().Node.Name != "n0" || lastSwitch().Result != "failed" {
+		t.Fatal("failed launch changed the confirmed node", lastSwitch())
+	}
+	if got := f.pass(t); got != "n1" || lastSwitch().Result != "ok" {
+		t.Fatal(got, lastSwitch())
+	}
+	f.up = map[string]bool{"n2": true}
+	relaunch = func() error { return errors.New("service") }
+	if watch() == nil || switchPending() || s.inUse().Node.Name != "n1" || lastSwitch().Result != "failed" {
+		t.Fatal("failed relaunch changed standby", lastSwitch())
+	}
+	f.core, f.replaced = true, errors.New("api")
+	f.up = map[string]bool{"n0": true}
+	b := readStandby()
+	b.Steady = steadyCalls - 1
+	if b.save() != nil || watch() == nil || switchPending() || s.inUse().Node.Name != "n1" ||
+		lastSwitch().Reason != "failback" || lastSwitch().Result != "failed" {
+		t.Fatal("failed recovery cleared standby", lastSwitch())
+	}
+}
+
+func TestWatchDoesNotCompeteWithManualTestOrUpgrade(t *testing.T) {
+	f := failoverState(t, 2)
+	f.up["n1"] = true
+	unlock, err := lock("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.pass(t); got != "n0" || len(f.batches) != 0 || lastSwitch().Reason != "" {
+		t.Fatal("concurrent automatic test", got, f.batches, lastSwitch())
+	}
+	unlock()
+	f.during = func() {
+		if release, err := lock("test"); err == nil {
+			release()
+			t.Fatal("probe failed to take test lock")
+		}
+	}
+	if got := f.pass(t); got != "n1" {
+		t.Fatal("did not resume", got)
+	}
+	f.core = true
+	f.up["n0"] = true
+	unlock, err = lock("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if got := f.pass(t); got != "n1" || len(f.batches) != 0 || readStandby().Steady != 0 {
+		t.Fatal("concurrent failback test", got, f.batches)
+	}
+}
+
+func TestFailoverSelection(t *testing.T) {
+	f := failoverState(t, 10)
+	f.Manual = []engine.Node{f.Groups[0].Nodes[10].Renamed("n10")}
+	f.Groups[0].Nodes = f.Groups[0].Nodes[:10]
+	f.Profile.Settings.FailoverGroup = "manual"
+	if save(f.State) != nil {
+		t.Fatal("store")
+	}
+	f.up = map[string]bool{"n1": true, "n10": true}
+	if got := f.pass(t); got != "n10" || !slices.Equal(f.batches[0], []string{"n0", "n10"}) {
+		t.Fatal("manual group restriction", got, f.batches)
+	}
+
+	f = failoverState(t, 10)
+	f.Profile.Settings.FailoverGroup = f.Groups[0].ID
+	f.Profile.Settings.FailoverFast = true
+	if save(f.State) != nil {
+		t.Fatal("store")
+	}
+	testNodes = func(nodes []engine.Node) ([]int64, error) {
+		ms := make([]int64, len(nodes))
+		for i, node := range nodes {
+			switch node.Name {
+			case "n1":
+				ms[i] = 30
+			case "n10":
+				ms[i] = 5
+			}
+		}
+		return ms, nil
+	}
+	if got := f.pass(t); got != "n10" {
+		t.Fatal("missed faster node in later batch", got)
+	}
+}
+
+func TestUplinkClassification(t *testing.T) {
+	f := failoverState(t, 1)
+	old := hasUplink
+	t.Cleanup(func() { hasUplink = old })
+	for up, want := range map[bool]string{false: "uplink", true: "noCandidate"} {
+		hasUplink = func() bool { return up }
+		if got := f.pass(t); got != "n0" || len(f.calls) != 0 || lastSwitch().Reason != want || lastSwitch().Result != "failed" {
+			t.Fatal("unexpected change without viable candidates", got, lastSwitch())
+		}
+	}
+}
+
+func TestUseRollbackOnFailedRestart(t *testing.T) {
+	f := failoverState(t, 2)
+	previous := Standby{Node: f.Groups[0].Nodes[1], Count: 3, Steady: 5}
+	if previous.save() != nil {
+		t.Fatal("store")
+	}
+	relaunch = func() error { return errors.New("service") }
+	initAction = func(args ...string) error {
+		if args[0] == "restart" {
+			return errors.New("service")
+		}
+		return nil
+	}
+	if _, err := change(Request{Action: "use", ID: "legacy:2"}); err == nil {
+		t.Fatal("accepted failed switch")
+	}
+	s, err := read()
+	if err != nil || s.Profile != f.Profile || readStandby() != previous || s.inUse().Node.Name != "n1" {
+		t.Fatal("lost previously confirmed node or recovery counters")
+	}
+}
+
+func TestFailbackUndoOnDNSFailure(t *testing.T) {
+	f := failoverState(t, 1)
+	f.core, f.up["n0"] = true, true
+	b := Standby{Node: f.Groups[0].Nodes[1], Count: 1, Steady: steadyCalls - 1}
+	if b.save() != nil || atomic(runtimeDir+"/dns", []byte("udp")) != nil {
+		t.Fatal("store")
+	}
+	restoreOutbounds = func(engine.Profile) { f.calls = append(f.calls, "undo") }
+	relaunch = func() error {
+		f.calls = append(f.calls, "relaunch")
+		return errors.New("service")
+	}
+	if watch() == nil || strings.Join(f.calls, ",") != "replace n0,dns,undo,relaunch" ||
+		switchPending() || readStandby() != b || lastSwitch().Result != "failed" {
+		t.Fatal("failed DNS verification left a partial change", f.calls, lastSwitch())
 	}
 }

@@ -1,0 +1,35 @@
+# Sourced only when multiple interfaces or device policies were requested.
+# The default path, including every Lite installation, needs no extra chains.
+# The names come from netifd. Never put unvalidated names into nft input.
+devices=$(cat "$d/devices") || exit 45
+case "$devices" in ''|*[!a-zA-Z0-9._\ -]*) exit 45;; esac
+[ "${devices%% *}" = "$dev" ] || exit 45
+case "$devices" in
+    *' '*)
+        ifaces=''
+        for device in $devices; do
+            case "$device" in lo|wan|wan6|wwan|[-.]*|*..*) exit 45;; esac
+            ifaces="${ifaces:+$ifaces, }\"$device\""
+        done
+        ifaces="{ $ifaces }" ;;
+esac
+# The input file is written by engine.ClientRules. Only canonical IP prefixes
+# and unicast Ethernet addresses reach nft. A goto, unlike jump, does not come
+# back for a second decision when its destination returns.
+dispatch() {
+    awk -v family="$1" -v chain="$2" '
+        BEGIN {
+            base = family " q_lite " chain
+            print "add chain " base "_default"
+            print "add chain " base "_global"
+        }
+        ($1 != "ip" && $1 != "ip6" && $1 != "ether") ||
+        $2 !~ /^[0-9a-f:.\/]+$/ || NF != 3 ||
+        ($3 != "global" && $3 != "default" && $3 != "direct") {exit 1}
+        $1 == family || $1 == "ether" {
+            act = $3 == "direct" ? "return" : "goto " chain "_" $3
+            print "add rule " base " " $1 " saddr " $2 " " act
+        }
+        END {print "add rule " base " goto " chain "_default"}
+    ' "$d/clients"
+}

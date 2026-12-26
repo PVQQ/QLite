@@ -39,7 +39,7 @@ func AddIPv6(c M, s Settings, dev string) {
 	}
 	add("resolver6", 19532, M{"address": "1.1.1.1", "port": 53, "network": "tcp,udp"}, M{})
 	first := []M{{"type": "field", "inboundTag": []string{"resolver6"}, "outboundTag": "dns"}}
-	if s.IPv6 == "proxy" {
+	if s.IPv6 == "proxy" || s.IPv6 == "auto" {
 		add("clients6", 19531, M{"network": "tcp", "followRedirect": true}, M{})
 		if s.UDP {
 			add("udp6", 19534, M{"network": "udp", "followRedirect": true}, M{"tproxy": "tproxy"})

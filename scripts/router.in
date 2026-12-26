@@ -23,9 +23,7 @@ q_install() (
     esac
     echo "Q Lite · $platform / $tier"
     if [ "$mode" != file ]; then
-        [ "$mem" -ge 32768 ] || fail "ram $mem KiB available, 32768 KiB required"
-        tmp_space=$(df -k /tmp | awk 'END {print $(NF-2)}')
-        [ "$tmp_space" -ge 18432 ] || fail "tmp $tmp_space KiB available, 18432 KiB required"
+        check_download
         command -v curl >/dev/null || command -v wget >/dev/null || fail downloader
     fi
     if [ "$mode" = check ]; then
@@ -61,6 +59,8 @@ q_install() (
     echo '正在校验安装包，请保持供电。'
     actual=$(sha256sum < "$archive") || fail sha256
     [ "${actual%% *}" = "$sha" ] || fail sha256
+    mem=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+    [ "$mem" -ge 24576 ] || fail "ram $mem KiB available, 24576 KiB required"
     stage=$(mktemp -d /usr/lib/.q-lite.XXXXXX)
     cd "$stage"
     echo '正在解压到闪存。'

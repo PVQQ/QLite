@@ -9,7 +9,7 @@ Q Lite 是一款轻量代理客户端，适用于 GL.iNet 路由器和运行 Ope
 <img src="docs/images/nodes.png" width="391" align="top" alt="节点页：节点列表、测试耗时和切换按钮">
 </p>
 
-截图为 v0.5.0 在 [Full 档](docs/install.md#功能档位)的 **常规** 和 **节点** 页，节点和地址都是示例。各项设置见[设置说明](#设置说明)。
+截图为 v0.6.0 在 [Full 档](docs/install.md#功能档位)的 **常规** 和 **节点** 页，节点和地址都是示例。各项设置见[设置说明](#设置说明)。
 
 [下载 v0.5.1](https://github.com/PVQQ/QLite/releases/tag/v0.5.1) · [一键安装](#通过-ssh-一键安装) · [设置说明](#设置说明) · [安装与卸载](docs/install.md) · [节点与订阅](docs/nodes.md) · [分流与 DNS](docs/routing.md) · [故障排查](docs/troubleshooting.md)
 
@@ -82,11 +82,11 @@ curl -fsSL https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh -o /tmp/
 2. 在 **常规** 选择分流模式，点 **添加订阅** 导入 HTTPS 地址，或手动添加节点。
 3. 选好节点，打开 **启用 Q Lite**，等状态变为「运行中」。
 
-默认禁止局域网 IPv6，也可以[改为分流或直连](docs/routing.md#ipv6)。请勿同时启用其他透明代理。
+新安装默认禁止局域网 IPv6，也可以选择[自动检测、分流或直连](docs/routing.md#ipv6)。请勿同时启用其他透明代理。
 
 ## 设置说明
 
-标有 **Full** 的设置需要至少 192 MiB 内存，见[功能档位](docs/install.md#功能档位)。从 v0.4.0 升级后，请检查新增的 IPv6 设置。
+标有 **Full** 的设置需要至少 192 MiB 内存，见[功能档位](docs/install.md#功能档位)。升级保留原有设置。默认只接管 `lan`，访客网需要手动选入。
 
 **启用** 开关立即生效，其他设置改完要点 **应用**。换节点时，Full 可以直接点节点旁的 **使用**，Lite 选好后点 **应用**。
 
@@ -97,7 +97,8 @@ curl -fsSL https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh -o /tmp/
 | 启用 Q Lite | 打开后接管局域网流量，关闭后恢复直连 |
 | 流量分流 | **绕过大陆**：大陆网站直连，其余走节点，适合大多数人<br>**全局代理**：公网流量都走节点<br>**自定义**：只按自己的列表分流，列表以外的走代理还是直连由 **其他域名和 IP** 决定，默认走代理 |
 | 例外规则 | 指定哪些网站始终直连或始终走代理，全局代理模式下没有这一项。Lite 只在自定义模式提供，叫 **直连域名** 和 **代理域名**，只能填域名 |
-| 节点断线时自动切换 · **Full** | 当前节点连续 3 次不通时换到能用的节点，原节点恢复稳定后自动切回。默认关闭 |
+| 网络与设备分流 · **Full** | 指定接管的局域网，按设备 IP、网段或 MAC 选择直连、全局代理或跟随路由器。多局域网和设备规则需要 nftables |
+| 节点断线时自动切换 · **Full** | 连续 3 次失败后尝试备用节点，原节点恢复稳定后自动切回。可指定备用分组并优先选择低延迟节点。默认关闭 |
 | 开机自动运行 | 路由器重启后自动启动，可以设置延迟秒数。默认关闭，不打开的话重启后不走代理 |
 
 ### 例外规则和订阅
@@ -125,7 +126,7 @@ curl -fsSL https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh -o /tmp/
 | 通过 TPROXY 接管 UDP | 让 UDP 也按规则分流。关闭后会拦截 QUIC（例外见下文），其他 UDP（DNS 除外）直连 |
 | 代理 DNS 只用 TCP | 平时不用打开，解析变慢时再试 |
 | 允许 QUIC | 建议关闭，浏览器会改用更省 CPU 的 TCP |
-| 局域网 IPv6 | 默认禁止，防止绕过代理。也可以[改为分流或直连](docs/routing.md#ipv6) |
+| 局域网 IPv6 | 默认禁止。选择[自动](docs/routing.md#ipv6)时会检查固件和节点，无法安全接管时提示原因 |
 | Geo 规则库 | 判断哪些网站和 IP 属于大陆。点 **手动更新 GEO** 下载新规则，再点 **应用** 生效 |
 | 自定义规则文件 · **Full** | 换成自己的 Geosite 和 GeoIP 文件，一般不用填 |
 | 下载方式 | 更新订阅和规则时走代理还是直连，一般用自动 |
@@ -133,8 +134,15 @@ curl -fsSL https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh -o /tmp/
 
 QUIC 的例外：Full 在 **绕过大陆** 模式下，由内核直接转发的大陆 QUIC 始终放行，与 **接管 UDP** 和 **允许 QUIC** 的设置无关。固件没有 `nft`，或「我的代理」里有域名或 Geosite 分类时，没有这个例外。见[固件与分流](docs/routing.md#固件与分流)。
 
-### 诊断
+### 设备分流与诊断
 
-连不上时先在 **常规** 点 **检测 Google**，再到这里 **检测 DNS**、**查看日志**。日志不含地址、UUID 和浏览记录。常见问题见[故障排查](docs/troubleshooting.md)。
+<p>
+<img src="docs/images/clients.png" width="391" align="top" alt="按设备地址设置直连、全局代理或跟随路由器">
+<img src="docs/images/diagnostics.png" width="391" align="top" alt="查看固件、内存、可用空间、UDP 组件和已接管接口">
+</p>
+
+- **常规 → 网络与设备分流**（Full）可让电视直连、电脑走代理。规则自上而下匹配，见[配置示例](docs/routing.md#网络与设备分流)。
+- **诊断 → 设备诊断** 可查看固件、空间和实际接管状态。连不上时先在 **常规** 点 **检测 Google**，再到 **诊断** 检测 DNS、查看日志。见[故障排查](docs/troubleshooting.md)。
+- **诊断 → 备份与恢复** 可导出已保存的配置。建议通过 HTTPS 打开后台并使用[加密备份](docs/install.md#备份与恢复)。请勿把备份当成日志分享。
 
 [从源码构建](docs/build.md) · [第三方组件与许可](NOTICE)

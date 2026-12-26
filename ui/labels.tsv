@@ -74,7 +74,7 @@ busy	Another action is in progress.	上一个操作仍在执行。	上一個操�
 url	Enter a valid HTTPS URL or node link.	请输入有效的 HTTPS 地址或节点链接。	請輸入有效的 HTTPS 網址或節點連結。
 size	Up to 1 MiB and 256 nodes per group.	单个订阅最大 1 MiB，每组最多 256 个节点。	單一訂閱最大 1 MiB，每組最多 256 個節點。
 fetch	Download failed. Check URL, connection and time.	下载失败，请检查地址、网络和设备时间。	下載失敗，請檢查網址、網路和裝置時間。
-settings	Check node, DNS addresses, domains and delay (0–180).	请检查节点、DNS 地址、域名和延迟秒数（0–180）。	請檢查節點、DNS 位址、網域和延遲秒數（0–180）。
+settings	Check the node, network and device rules, DNS, domains and delay (0–180).	请检查节点、网络与设备规则、DNS、域名和延迟秒数（0–180）。	請檢查節點、網路與裝置規則、DNS、網域和延遲秒數（0–180）。
 check	Google did not return HTTPS 204 via the active node.	当前节点访问 Google 未返回 HTTPS 204。	目前節點存取 Google 未回傳 HTTPS 204。
 service	Service unavailable. Refresh or sign in again.	服务不可用，请刷新页面或重新登录。	服務無法使用，請重新整理或重新登入。
 disk	Could not read or save settings. Check free space.	读写配置失败，请检查剩余空间。	讀寫設定失敗，請檢查剩餘空間。
@@ -162,7 +162,7 @@ restoreURL	Could not load this subscription. Reopen the group to try again.	读�
 nodeCount	Nodes in group	组内节点数	群組節點數
 change	Change	更换	更換
 failover	Use another node when this one fails	节点断线时自动切换	節點斷線時自動切換
-failoverHint	Q Lite opens a page through the node every 30 seconds. After three failures in a row it moves to the first node in the list that works, and returns once your node has been stable for a few minutes.	每 30 秒通过节点打开一次网页。连续失败 3 次后，按列表顺序换到第一个能用的节点。原节点稳定恢复几分钟后自动切回。	每 30 秒透過節點開啟一次網頁。連續失敗 3 次後，依清單順序換到第一個可用的節點。原節點穩定恢復幾分鐘後自動切回。
+failoverHint	Checks every 30 seconds. After three failed attempts, Q Lite tests alternatives. It returns once the selected node is stable.	每 30 秒检查一次。连续失败 3 次后检测备用节点，原节点稳定恢复后自动切回。	每 30 秒檢查一次。連續失敗 3 次後測試備用節點，原節點穩定恢復後自動切回。
 standbyNote	%s cannot be reached. A standby node is in use. Q Lite returns to your node once it is stable again.	%s 连不上，已临时换到备用节点。恢复稳定后会自动切回。	%s 無法連線，已暫時換到備用節點。恢復穩定後會自動切回。
 inStandby	Standby in use	备用中	備用中
 chosen	Your node	原节点	原節點
@@ -221,6 +221,89 @@ upgradeDone	Upgrade complete. Reload to use the new version.	升级完成，刷�
 upgradeReload	Reload	刷新页面	重新整理
 upgradeCheckFailed	Cannot get the release. Check GitHub access and the router clock, then check again.	无法获取版本或安装包。请检查 GitHub 连接和系统时间后重试。	無法取得版本或安裝包。請檢查 GitHub 連線和系統時間後重試。
 upgradeVerify	Package verification failed. Nothing was installed.	安装包校验失败，未安装。	安裝包驗證失敗，未安裝。
-upgradeSpace	Not enough free memory or storage. See the installation guide.	可用内存或存储空间不足，请查看安装说明。	可用記憶體或儲存空間不足，請查看安裝說明。
+upgradeSpace	Free up memory or storage, or push the package from a computer.	内存或存储不足，清理空间或改用电脑离线推送。	記憶體或儲存空間不足，請釋放空間或改用電腦離線推送。
 upgradeFailed	Upgrade failed. Check the installed version and proxy status.	升级失败，请检查版本和代理状态。	升級失敗，請檢查版本和代理狀態。
 upgradeLost	Unable to read upgrade status. Reload to check before retrying.	暂时无法读取升级状态，请刷新页面确认后再试。	暫時無法讀取升級狀態，請重新整理頁面確認後再試。
+upgradeRestored	Upgrade failed. The previous version and service state were restored.	升级失败，已恢复原版本和原来的运行状态。	升級失敗，已恢復原版本和原來的執行狀態。
+requestLarge	Too much data for one request. Shorten the lists or links and try again.	本次提交的内容过长，请缩短列表或链接后重试。	本次提交的內容過長，請縮短清單或連結後重試。
+ipv6Auto	Automatic	自动	自動
+ipv6AutoHint	Check the firmware and node, then route IPv6 where possible. Block unsupported traffic. See General for the actual mode.	自动检测固件和节点，能分流的 IPv6 流量按规则处理，其余拦截。实际状态见常规页。	自動檢查韌體與節點，能分流的 IPv6 流量依規則處理，其餘攔截。實際狀態見一般頁面。
+ipv6Pending	Waiting for IPv6 rules	正在等待 IPv6 规则生效	正在等待 IPv6 規則生效
+ipv6Unavailable	Cannot apply IPv6 protection. Check firewall support or disable LAN IPv6 on the router.	无法启用 IPv6 保护，请检查防火墙支持或在路由器上关闭局域网 IPv6。	無法啟用 IPv6 保護，請檢查防火牆支援或在路由器上關閉區域網路 IPv6。
+clientPolicy	Networks and devices	网络与设备分流	網路與裝置分流
+lans	LAN interfaces	接管的局域网接口	接管的區域網路介面
+lansHint	Enter OpenWrt network names separated by spaces, e.g. lan guest. Leave blank for lan. Use trusted LANs only.	填写 OpenWrt 逻辑接口名，空格分隔，如 lan guest。留空使用 lan。仅选择可信的局域网。	填寫 OpenWrt 邏輯介面名稱，以空格分隔，如 lan guest。留空使用 lan。僅選擇可信任的區域網路。
+clientRules	Device rules	设备规则	裝置規則
+clientHint	Enter an IPv4 or IPv6 address, CIDR range or MAC address per row. First match wins. Up to 64 rules.	每行填写一个 IPv4、IPv6 地址、CIDR 网段或 MAC 地址。按顺序匹配，首条命中生效，最多 64 条。	每列填寫一個 IPv4、IPv6 位址、CIDR 網段或 MAC 位址。依序比對，以第一條符合的規則為準，最多 64 條。
+clientAddress	IP, CIDR or MAC	IP、CIDR 或 MAC	IP、CIDR 或 MAC
+clientAction	Device routing	设备策略	裝置策略
+followRouter	Follow router	跟随路由器	跟隨路由器
+moveUp	Move up	上移	上移
+moveDown	Move down	下移	下移
+addClient	Add device rule	添加设备规则	新增裝置規則
+policyHint	Multiple LANs and device rules require nftables. Global proxy uses the shared DNS rules. Direct devices also use direct DNS. IPv6 blocking still applies.	多局域网和设备分流需要 nftables。全局代理共用路由器的 DNS 规则，直连设备的 DNS 也直连。禁止 IPv6 仍然生效。	多區域網路與裝置分流需要 nftables。全域代理共用路由器的 DNS 規則，直連裝置的 DNS 也直連。禁止 IPv6 仍然生效。
+lan	Selected LAN unavailable. Check interface names and IPv4 addresses in Diagnostics.	选定的局域网不可用，请在诊断页核对接口名并检查 IPv4 地址。	所選區域網路無法使用，請在診斷頁核對介面名稱並檢查 IPv4 位址。
+policy	Check network and device rules. Multiple LANs and device rules require nftables and, for UDP, nft TPROXY.	请检查网络与设备规则。多局域网和设备分流需要 nftables，接管 UDP 还需要 nft TPROXY。	請檢查網路與裝置規則。多區域網路與裝置分流需要 nftables，接管 UDP 還需要 nft TPROXY。
+failoverGroup	Standby group	备用节点分组	備用節點群組
+failoverFast	Prefer lower latency	优先选择低延迟节点	優先選擇低延遲節點
+fastHint	Off uses list order. On compares response times. Changing groups affects the next selection only.	关闭时按列表顺序选择，开启后比较响应时间。更改分组从下次选择备用节点时生效。	關閉時依清單順序選擇，開啟後比較回應時間。變更群組從下次選擇備用節點時生效。
+allGroups	All nodes	全部节点	全部節點
+missingGroup	Group no longer available	分组已失效	群組已失效
+fallbackInUse	Choose another standby group or All nodes before deleting this group.	请先在自动切换设置中更换备用分组或选全部节点，再删除此分组。	請先在自動切換設定中更換備用群組或選全部節點，再刪除此群組。
+lastChange	Last failover event	最近一次自动切换记录	最近一次自動切換記錄
+reason_failover	Switch to standby	切换到备用节点	切換至備用節點
+reason_failback	Return to selected node	切回原节点	切回原節點
+reason_recover	Core recovery	恢复核心服务	恢復核心服務
+reason_uplink	Uplink unavailable	上游网络不可用	上游網路無法使用
+reason_noCandidate	No standby node available	没有可用的备用节点	沒有可用的備用節點
+result_ok	Succeeded	成功	成功
+result_failed	Failed	失败	失敗
+result_pending	In progress	进行中	進行中
+deviceTitle	Device diagnostics	设备诊断	裝置診斷
+readDevice	Refresh diagnostics	刷新诊断信息	重新整理診斷資訊
+deviceModel	Model	型号	型號
+boardID	Board ID	板号	板號
+firmware	Firmware	固件	韌體
+deviceArch	Target and architecture	固件目标与架构	韌體目標與架構
+profile	Feature tier	功能档位	功能等級
+memory	Memory available / total	内存可用 / 总量	記憶體可用 / 總量
+flashFree	Free space · /usr/lib	可用空间 · /usr/lib	可用空間 · /usr/lib
+tempFree	Free space · /tmp	临时空间 · /tmp	暫存空間 · /tmp
+firewallBackend	Firewall	防火墙	防火牆
+udpSupport	UDP components	UDP 组件	UDP 元件
+available	available	可用	可用
+unavailable	not detected	未检测到	未偵測到
+deviceLANs	Network names	逻辑接口名	邏輯介面名稱
+activeLAN	Active LAN devices	已接管的接口	已接管的介面
+deviceStatus	Service	服务状态	服務狀態
+deviceIPv6	IPv6 in effect	IPv6 实际状态	IPv6 實際狀態
+needFirewall	Check that nftables or iptables is installed.	请检查是否已安装 nftables 或 iptables。	請檢查是否已安裝 nftables 或 iptables。
+needTPROXY	For UDP, check ip-full and kmod-nft-tproxy (iptables-mod-tproxy on older firmware).	接管 UDP 请检查 ip-full 和 kmod-nft-tproxy，旧固件检查 iptables-mod-tproxy。	接管 UDP 請檢查 ip-full 和 kmod-nft-tproxy，舊韌體檢查 iptables-mod-tproxy。
+needStorage	Free up space on /usr/lib before upgrading.	升级前请先释放 /usr/lib 所在分区的空间。	升級前請先釋放 /usr/lib 所在分割區的空間。
+needRAM	Memory or temporary space is low. Consider offline push from a computer.	可用内存或临时空间偏低，建议从电脑离线推送。	可用記憶體或暫存空間偏低，建議從電腦離線推送。
+backupTitle	Backup and restore	备份与恢复	備份與還原
+backupHint	Backups contain saved settings, subscription links and keys. Downloaded GEO files are excluded. Keep the file private.	备份含已保存的设置、订阅地址和密钥，不含下载的 GEO 文件。请妥善保管，切勿分享。	備份含已儲存的設定、訂閱位址和金鑰，不含下載的 GEO 檔案。請妥善保管，切勿分享。
+cryptoHint	Use HTTPS or localhost for encrypted backups. Only plain files work here.	加密备份与恢复需要使用 HTTPS 或 localhost 打开管理页。当前仅支持明文文件。	加密備份與還原需要使用 HTTPS 或 localhost 開啟管理頁。目前僅支援明文檔案。
+exportTitle	Export settings	导出配置	匯出設定
+encrypt	Encrypt the backup file	加密备份文件	加密備份檔案
+backupPass	Backup password	备份密码	備份密碼
+unlockPass	Password for encrypted files only	文件已加密时填写密码	檔案已加密時填寫密碼
+repeatPass	Repeat password	确认密码	確認密碼
+passHint	Use at least 10 characters. The password stays in this browser and cannot be recovered.	至少 10 个字符。密码仅用于本地加密，无法找回。	至少 10 個字元。密碼僅用於本機加密，無法找回。
+exportBackup	Download backup	下载备份	下載備份
+restoreTitle	Restore settings	恢复配置	還原設定
+backupFile	Backup file	备份文件	備份檔案
+restoreBackup	Restore from file	从文件恢复	從檔案還原
+plainWarning	This file will contain unencrypted subscription links and keys. Download it?	明文备份中包含未加密的订阅地址和密钥。确定下载？	明文備份含未加密的訂閱位址和金鑰。確定下載？
+confirmRestore	Replace settings, nodes, subscriptions and the start-on-boot choice? Unsaved changes will be lost. Q Lite will stay off until started or rebooted.	确定覆盖设置、节点、订阅和开机启动选项？未保存的修改会丢失。恢复后本次保持关闭。	確定覆寫設定、節點、訂閱及開機啟動選項？未儲存的變更將會遺失。還原後本次保持關閉。
+backupInvalid	Invalid or incompatible backup. Check the file and feature tier.	备份无效或不兼容，请检查文件和功能档位。	備份無效或不相容，請檢查檔案與功能等級。
+backupRunning	Turn off Q Lite before restoring.	恢复前请先关闭 Q Lite。	還原前請先關閉 Q Lite。
+backupSize	Backup exceeds the 4 MiB limit.	备份内容超过 4 MiB 限制。	備份內容超過 4 MiB 限制。
+backupChanged	Settings changed during export. Try again.	导出时设置发生变化，请重试。	匯出時設定發生變化，請重試。
+passMismatch	Enter matching passwords of at least 10 characters.	两次输入的密码需一致，且至少 10 个字符。	兩次輸入的密碼須相同，且至少 10 個字元。
+needPass	Enter the password for this backup.	请输入备份密码。	請輸入備份密碼。
+wrongPass	Incorrect password or damaged backup.	备份密码错误或文件已损坏。	備份密碼錯誤或檔案已損毀。
+transferring	Processing backup…	正在处理备份…	正在處理備份…
+exported	Backup downloaded. Keep the file private.	备份已下载，请妥善保管。	備份已下載，請妥善保管。
+restored	Settings restored. Check the node and LANs before turning on Q Lite.	配置已恢复。请检查节点和局域网接口，再启用 Q Lite。	設定已還原。請檢查節點和區域網路介面，再啟用 Q Lite。
+restoreReload	Settings restored. Reload the page to see the new settings.	配置已恢复，请刷新页面读取新设置。	設定已還原，請重新整理頁面讀取新設定。

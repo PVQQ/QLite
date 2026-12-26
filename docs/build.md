@@ -9,13 +9,13 @@ sh scripts/check.sh
 python3 scripts/build.py
 ```
 
-每个平台生成一份路由器安装包（如 `build/q-lite-mipsel.tgz`）和一份推送工具（如 `build/Q-Lite-MIPSEL.pyz`）。推送工具 适合从已安装 Python 和 OpenSSH 的电脑离线推送。请在命令里明确填写路由器的局域网 IPv4 地址。运行 `python3 build/Q-Lite-MIPS.pyz 路由器地址 --check` 只检查设备，去掉 `--check` 安装。SSH 端口有改动时加上 `--port 端口号`。
+每个平台生成一份路由器安装包（如 `build/q-lite-mipsel.tgz`）和一份推送工具（如 `build/Q-Lite-MIPSEL.pyz`）。推送工具适合从已安装 Python 和 OpenSSH 的电脑离线推送。请在命令里明确填写路由器的局域网 IPv4 地址。运行 `python3 build/Q-Lite-MIPS.pyz 路由器地址 --check` 只检查设备，去掉 `--check` 安装。SSH 端口有改动时加上 `--port 端口号`。
 
-安装 Playwright 和 Chromium 后，可以运行 `python3 tests/view.py`。测试读取构建好的 GL 管理页面，用模拟接口检查三种语言、英文回退、分组管理和应用反馈。
+安装 Playwright 和 Chromium 后，可以运行 `python3 tests/view.py`。测试读取构建好的 GL 管理页面，用模拟接口检查三种语言、英文回退、分组管理、状态刷新、设备规则和备份往返。加密用例通过本地安全上下文运行。
 
 改了页面后，运行 `python3 scripts/screenshots.py` 重新生成首页的截图。数据是写在脚本里的示例，不会用到真实节点。
 
-`tests/network6.py` 用网络命名空间搭出客户端、路由器、节点和外网，运行真实的服务脚本与 Xray，检查 IPv6 的各种设置和固件条件。它会写入系统目录，只能在可以随时丢弃的 Linux 虚拟机里以 root 运行，用法见文件开头。CI 会自动运行。
+`tests/network6.py` 用网络命名空间搭出客户端、路由器、节点和外网，运行真实的服务脚本与 Xray，检查 IPv6 各种设置、访客网的选择、设备规则顺序、内部端口隔离和 UDP 策略路由修复。它会写入系统目录，只能在可以随时丢弃的 Linux 虚拟机里以 root 运行，用法见文件开头。CI 会自动运行。
 
 ## 单独修复一键安装
 
@@ -26,6 +26,8 @@ python3 scripts/build.py
 先在 `scripts/build.py` 的 `VERSIONS` 里更新要发布的平台，保留根目录安装脚本当前的下载地址。使用 `python3 scripts/build.py --release` 构建候选包。脚本先从 MetaCubeX 的 latest 同步三份规则，核对 GitHub 资产摘要和上游 SHA-256，检查下载期间版本是否变化，再更新首页的核心版本、规则日期和 [规则清单](../rules/README.md)。核心版本来自构建脚本。普通构建沿用仓库快照。
 
 将更新后的 `README.md` 和 `rules/` 随版本改动一起提交。正式发布时，工作流用 `python3 scripts/sync_geo.py --check` 离线校验已提交的文件、摘要和文档，再核对安装包 SHA-256。上游滚动发布不影响已测试的候选包。候选构建可通过 `GH_TOKEN` 提高 GitHub API 限额，令牌仅用于读取 MetaCubeX 的发布元数据。
+
+拉取请求会运行 **Q Lite CI** 和 **Router packages**。后者按架构并行构建，使用 v0.5.1 的网页升级脚本验证兼容性，并检查包内清单、离线工具、安装入口和体积。安装包不得超过旧版网页升级器的 17 MiB 上限。按每个成员至少占用 4 KiB 估算解包峰值，校验 Lite 的 44,800 KiB 和 Full 的 49,152 KiB 预算。实际可用量仍以设备检查为准。
 
 四个平台共用安装逻辑。共同改动请统一版本并一起发布。工作流输入为 `mips_sha256`、`mipsel_sha256`、`arm32_sha256`、`arm64_sha256`，不发布的平台留空。只有包含 MIPS 的版本会标为 Latest。
 
@@ -39,6 +41,8 @@ python3 scripts/pin.py "$tag" --platform arm64 --owner "$GITHUB_REPOSITORY_OWNER
 sha256sum build/q-lite-arm64.tgz
 ```
 
-在 GitHub 创建指向这个 `main` 提交的发行草稿。运行 **Publish installation files**，填入标签和刚验证的 SHA-256，不发布的平台留空。草稿里不能有附件，工作流中途失败后要先删掉已上传的附件再重新运行。工作流核对标签、草稿目标和构建结果后，上传安装包、离线工具、对应的安装脚本、源码和校验文件。此时主分支的一键安装仍使用原版本。
+确认独立审查、拉取请求检查和合并后的 `main` 推送检查通过。若合并改变了候选包内容，重新构建并记录校验值。在 GitHub 创建指向这个 `main` 提交的发行草稿。运行 **Publish installation files**，填入标签和刚验证的 SHA-256，不发布的平台留空。草稿里不能有附件，工作流中途失败后要先删掉已上传的附件再重新运行。工作流核对标签、草稿目标和构建结果后，上传安装包、离线工具、对应的安装脚本、源码和校验文件。此时主分支的一键安装仍使用原版本。
 
-发行版公开后，从 Release 附件下载 `install.sh` 和本次发布的 `.tgz` 安装包，在本地与上面的文件逐字节比对。核对通过后，把下载的 `.tgz` 放进最新 `main` 的 `build` 目录，用同一标签和 `--platform` 运行 `scripts/pin.py`，更新仓库根目录的 `install.sh`。不要直接复制发布的 `install.sh`，它记录的是构建当时其他平台的版本，可能让那个平台降级。更新 README 的在线版本说明，运行 `sh scripts/check.sh`，单独提交这次切换。不要覆盖旧版附件。
+发行版公开后，工作流运行 `scripts/public_pins.py`，从公开地址重新下载本次附件，与构建结果逐个比对并验证 `SHA256SUMS`。验证成功后用下载的包重新生成根目录安装脚本。四个平台版本一致时，同步更新首页和安装文档的下载链接。工作流推送 `release/pin-版本号` 分支并尝试创建拉取请求。若仓库不允许自动创建，请手动从该分支发起请求。
+
+核对变更只涉及预期的地址、摘要与文档，检查通过后合并，再比对公开安装脚本和主分支脚本的 SHA-256。若公开后的步骤失败，保留已有附件，单独重试验证和更新链接。不要覆盖历史附件。

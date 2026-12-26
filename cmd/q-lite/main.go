@@ -136,6 +136,7 @@ func summary(s State) M {
 		}
 	}
 	return M{
+		"lastSwitch": lastSwitch(),
 		"standby":    standby,
 		"geoPending": active() && text(runtimeDir+"/geo") != geo.marker(s.Geo),
 		"full":       engine.Full,
@@ -192,6 +193,12 @@ func change(req Request) (M, error) {
 	switch req.Action {
 	case "state", "stop":
 		return summary(s), nil
+	case "diagnostics":
+		return deviceInfo(), nil
+	case "backup":
+		return exportBackup(s, req)
+	case "restore":
+		return restoreBackup(req)
 	case "report":
 		return M{"report": report(s)}, nil
 	case "detail":
@@ -254,6 +261,9 @@ func change(req Request) (M, error) {
 			}
 		}
 		n, _ := s.node(req.Options.Selected)
+		if id := req.Options.FailoverGroup; id != "" && id != "manual" && s.group(id) == nil {
+			return nil, errGroup
+		}
 		if n.ID == "" || !req.Options.Valid() {
 			return nil, engine.ErrSettings
 		}
@@ -341,6 +351,26 @@ func fileLock(name string) (*os.File, error) {
 	}
 	return f, nil
 }
+
+// health polls only the fields that can change while the page is idle.
+// Keep subscription contents and node names out of this response.
+func health() (M, error) {
+	s, err := read()
+	if err != nil {
+		return nil, err
+	}
+	status := text(runtimeDir + "/status")
+	if status == "" {
+		status = "off"
+	}
+	standby := ""
+	if status == "running" && s.onStandby() {
+		standby = s.inUse().Node.ID
+	}
+	return M{"status": status, "selected": s.Profile.Settings.Selected, "standby": standby,
+		"ipv6": ipv6State(), "lastSwitch": lastSwitch(), "version": version, "upgrade": upgradeStatus()}, nil
+}
+
 func rpc(method string) (M, error) {
 	if method == "state" {
 		return change(Request{Action: "state"})
@@ -358,6 +388,9 @@ func rpc(method string) (M, error) {
 	}
 	if os.MkdirAll(runtimeDir, 0700) != nil {
 		return nil, errDisk
+	}
+	if req.Action == "health" {
+		return health()
 	}
 	if req.Action == "checkUpgrade" {
 		return checkUpgrade()
@@ -377,8 +410,18 @@ func rpc(method string) (M, error) {
 		return nil, e
 	}
 	defer unlock()
+	if name == "control" {
+		cleanupRestore()
+	}
+	switch req.Action {
+	case "state", "stop", "report", "detail", "diagnostics", "backup", "subscription", "try", "check", "dnsCheck":
+	default:
+		if switchPending() {
+			return nil, errors.New("busy")
+		}
+	}
 	result, err := change(req)
-	if req.Action != "report" && req.Action != "detail" && req.Action != "subscription" && req.Action != "state" {
+	if req.Action != "backup" && req.Action != "restore" && req.Action != "diagnostics" && req.Action != "report" && req.Action != "detail" && req.Action != "subscription" && req.Action != "state" {
 		record(req.Action, err)
 	}
 	return result, err
@@ -393,13 +436,17 @@ func render(lan string, tcpDNS bool) error {
 		return e
 	}
 	s.Profile.Settings.DNSTCP = s.Profile.Settings.DNSTCP || tcpDNS
-	c, e := engine.Config(s.inUse(), lan, s.servers(time.Now()), runtimeDir+"/relay")
+	c, e := engine.Config(s.forRender(), lan, s.servers(time.Now()), runtimeDir+"/relay")
 	if e != nil {
 		return e
 	}
 	// The service guards the listeners first. Without that, there must not be any.
 	if dev, _, _ := strings.Cut(text(runtimeDir+"/lan6"), " "); dev != "" {
 		engine.AddIPv6(c, s.Profile.Settings, dev)
+	}
+	engine.AddClientInbounds(c, s.Profile.Settings, strings.Fields(text(runtimeDir+"/devices")))
+	if err := atomic(runtimeDir+"/clients", []byte(s.Profile.Settings.ClientRules())); err != nil {
+		return err
 	}
 	failover := engine.Full && s.Profile.Settings.Failover
 	if failover {
@@ -426,6 +473,26 @@ func main() {
 	syscall.Umask(0077)
 	_, profileErr := os.Stat("/usr/lib/q-lite/full")
 	engine.Full = profileErr == nil
+	if len(os.Args) == 2 && os.Args[1] == "lans" {
+		s, err := read()
+		if err != nil || !s.Profile.Settings.ValidPolicy() {
+			os.Exit(1)
+		}
+		fmt.Println(strings.Join(s.Profile.Settings.Networks(), " "))
+		return
+	}
+	if len(os.Args) == 2 && (os.Args[1] == "switch-done" || os.Args[1] == "switch-failed") {
+		if switchFinished(os.Args[1] == "switch-done") != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == "install-lock" {
+		if err := lockedSetup(os.Args[2]); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "upgrade-worker" {
 		runUpgrade(os.Args[2])
 		return

@@ -1,4 +1,4 @@
-function mount(host, request, language, readonly) {
+function mount(host, request, language, readonly, gl = false) {
  const messages=__LABELS__;
  const lang=String(language||'en').toLowerCase().replace(/_/g,'-');
  const index=/^zh-(tw|hk|mo|hant)/.test(lang)?2:lang.startsWith('zh')?1:0;
@@ -16,7 +16,7 @@ function mount(host, request, language, readonly) {
  all('[data-t]',n=>n.textContent=t(n.dataset.t));
  const attrs=['Name','Host','Port','UUID','SNI','Key','ShortID','Fingerprint','Spider'];
  const fingerprints=['chrome','firefox','safari'];
- const fields=['selected','mode','local','remote','direct','proxy','fallback','udp','dnsTCP','quic','ipv6','failover','boot','delay','fetch','nodesEvery','geoEvery','hour','geositeURL','geoipURL'];
+ const fields=['selected','mode','local','remote','direct','proxy','fallback','udp','dnsTCP','quic','ipv6','failover','boot','delay','fetch','nodesEvery','geoEvery','hour','geositeURL','geoipURL','lans','clients','failoverGroup','failoverFast'];
  let state={nodes:[],groups:[]},busy=false,dirtyGeo=false,editing='',timer,attempts=0,disposed=false;
  let tab='general',pending=false,sourceURL='',adding=false;
  // Only routers with more memory than the E750 list the nodes and test them.
@@ -44,7 +44,7 @@ function mount(host, request, language, readonly) {
  function notify(id,value='',kind=''){
   const n=el(id);
   text(id,value);show(id,!!value);
-  n.className=(id==='ms'||id==='dnsMs'?'result ':'')+kind;
+  n.className=(id==='ms'||id==='dnsMs'||id==='backupNote'?'result ':'')+kind;
  }
  const message=(value='',warn=false)=>notify('message',value,warn?'warn':'');
  // Keep the panel mounted while the selection and service status change.
@@ -95,7 +95,7 @@ function mount(host, request, language, readonly) {
   show('quicHint',el('quic').checked);
   text('quicHint',t(state.full?'quicHintFull':'quicHint'));
   const six=el('ipv6').value;
-  if(six)text('ipv6Hint',t({block:'ipv6BlockHint',proxy:'ipv6ProxyHint',direct:'ipv6DirectHint'}[six]));
+  if(six)text('ipv6Hint',t({auto:'ipv6AutoHint',block:'ipv6BlockHint',proxy:'ipv6ProxyHint',direct:'ipv6DirectHint'}[six]));
   show('dnsTCPRow',el('udp').checked);show('dnsTCPHint',el('udp').checked);
   show('custom',hasLists());show('listHint',state.full);show('fallbackRow',el('mode').value==='custom');
   // In bypass mode the lists are exceptions that few people need.
@@ -103,8 +103,12 @@ function mount(host, request, language, readonly) {
   if(el('mode').value==='custom')el('custom').open=true;
   text('directLabel',t(state.full?'myDirect':'directDomains'));text('proxyLabel',t(state.full?'myProxy':'proxyDomains'));
   show('localRow',el('mode').value!=='global');
-  show('failoverHint',state.full&&el('failover').checked);
-  for(const k of ['geoHint','ownRules','autoRows'])show(k,state.full);
+  for(const k of ['failoverHint','failoverFields'])show(k,state.full&&el('failover').checked);
+  for(const k of ['geoHint','ownRules','autoRows','clientPanel'])show(k,state.full);
+  el('addClient').disabled=blocked||el('clientRules').childElementCount>=64;
+  show('backupPanel',!readonly);
+  show('stopBeforeRestore',on());
+  el('restoreBackup').disabled=blocked||on()||!el('backupFile').files.length;
   const timed=el('nodesEvery').value>0||el('geoEvery').value>0;
   show('hourRow',timed);show('autoHint',timed);
   if(testing)el('testAll').disabled=false;
@@ -120,11 +124,58 @@ function mount(host, request, language, readonly) {
  }
  function switchTo(name){
   tab=name;message();clearSource();closeEditor();
+  if(name!=='diagnostics')clearBackup();
   adding=false;
   all('nav button',n=>n.setAttribute('aria-pressed',String(n.dataset.tab===tab)));
   all('section',n=>n.hidden=n.id!==tab);
   show('actions',tab==='general'||tab==='network');
   lock(busy);
+ }
+ // The order of rows is the rule priority. Keep the wire format out of the editor.
+ function editRules(){
+  const rows=[...el('clientRules').children],lines=[];
+  for(const row of rows){
+   const address=row.querySelector('input').value.trim();
+   if(address)lines.push(address+' '+row.querySelector('select').value);
+  }
+  el('clients').value=lines.join('\n');
+  text('clientCount',lines.length||'');
+  message();feedback();lock(false);
+ }
+ function clientRow(address='',action='direct'){
+  const row=document.createElement('div'),input=document.createElement('input'),select=document.createElement('select');
+  row.className='clientRule';
+  input.value=address;input.placeholder='192.168.1.20';input.autocomplete='off';
+  input.spellcheck=false;input.autocapitalize='none';input.maxLength=64;
+  input.setAttribute('aria-label',t('clientAddress'));
+  select.setAttribute('aria-label',t('clientAction'));
+  for(const key of ['direct','global','default'])select.add(new Option(t(key==='default'?'followRouter':key),key));
+  select.value=action;input.oninput=select.onchange=editRules;
+  row.append(input,select);
+  function tool(label,symbol,fn){
+   const b=document.createElement('button');
+   b.title=t(label);b.setAttribute('aria-label',b.title);b.textContent=symbol;
+   b.onclick=()=>{fn();editRules()};row.append(b);
+  }
+  tool('moveUp','↑',()=>{if(row.previousElementSibling)row.previousElementSibling.before(row)});
+  tool('moveDown','↓',()=>{if(row.nextElementSibling)row.nextElementSibling.after(row)});
+  tool('delete','×',()=>row.remove());
+  el('clientRules').append(row);
+  return input;
+ }
+ el('addClient').onclick=()=>{const input=clientRow();editRules();input.focus()};
+ function loadRules(){
+  const rules=el('clients').value.trim();
+  text('clientRules','');
+  if(rules)for(const line of rules.split('\n'))if(line.trim())clientRow(...line.trim().split(/\s+/));
+  text('clientCount',el('clientRules').childElementCount||'');
+ }
+ function failoverGroups(id){
+  const select=el('failoverGroup');
+  select.textContent='';select.add(new Option(t('allGroups'),''));
+  for(const g of groups())if(g.id!=='snapshot')select.add(new Option(g.name,g.id));
+  if(id&&![...select.options].some(n=>n.value===id))select.add(new Option(t('missingGroup'),id));
+  select.value=id;
  }
  function option(n){
   const current=state.status==='running'&&state.options.selected===n.id;
@@ -278,7 +329,13 @@ function mount(host, request, language, readonly) {
   testing=false;
   if(!disposed)rows();
  }
- const call=async(action,extra={})=>request('action',{payload:JSON.stringify({action,...extra})});
+ const call=async(action,extra={})=>{
+  const payload=JSON.stringify({action,...extra});
+  // GL validates the raw string. rpcd passes a JSON envelope to the controller.
+  const bytes=new TextEncoder().encode(gl?payload:JSON.stringify({payload})).length;
+  if(bytes>(gl?32000:65536))return {error:'requestLarge'};
+  return request('action',{payload});
+ };
  async function loadSource(id){
   if(!id)return;
   const result=await call('subscription',{group:id});
@@ -298,6 +355,7 @@ function mount(host, request, language, readonly) {
    if(group)el('group').value=group;
    openGroup();
   }
+  if(tab==='diagnostics'&&el('devicePanel').open)readDevice();
  });
  // Imported nodes may carry another fingerprint. Show it instead of a blank field.
  function fingerprintHint(){
@@ -338,13 +396,20 @@ function mount(host, request, language, readonly) {
   list.value=fp;fingerprintHint();
   if(!form)show('fpHint',false);
  }
+ function ipv6Status(value,mode){
+  return t({proxy:'taken',direct:'direct',tcp:'ipv6TCP',node:'ipv6Node',off:'ipv6Off',none:'ipv6Pending',auto:'ipv6Auto'}[value]||
+           (mode==='proxy'||mode==='auto'?'ipv6Limited':'blocked'));
+ }
+ function switchInfo(event){
+  return event?.at?[when(event.at),t('reason_'+event.reason),t('result_'+event.result)].join(' · '):'';
+ }
  function overview(){
   const o=state.options,running=state.status==='running';
   const g=groups().find(g=>g.id===groupOf(o.selected));
   const fallback=o.mode==='custom'?' · '+t('fallback')+' → '+t(o.fallback):'';
   const dns=[];
   if(o.mode==='split'||(o.mode==='custom'&&(o.direct.trim()||o.fallback==='direct')))dns.push(t('direct')+' '+o.local);
-  const proxied=o.mode!=='custom'||o.proxy.trim()||o.fallback==='proxy';
+  const proxied=o.mode!=='custom'||o.proxy.trim()||o.fallback==='proxy'||o.clients.includes('global');
   if(proxied)dns.push(t('proxy')+' '+o.remote);
   text('status',t(state.status));el('status').dataset.state=state.status;
   show('statusInfo',!!o.selected);
@@ -359,6 +424,9 @@ function mount(host, request, language, readonly) {
   const gone=!standby&&running&&state.nodes.some(n=>n.snapshot&&n.id===o.selected);
   if(gone)text('standbyNote',t('gone'));
   show('standbyNote',!!standby||gone);
+  const event=state.full&&switchInfo(state.lastSwitch);
+  show('lastSwitch',!!event);
+  if(event)text('lastSwitch',event);
   if(state.full){
    const pick=state.nodes.find(n=>n.id===el('selected').value);
    show('pickRow',false);show('failoverRow',true);
@@ -371,7 +439,7 @@ function mount(host, request, language, readonly) {
   text('udpStatus',t(o.udp?'taken':'direct')+' / '+t(quic));
   // What the rules do can fall short of the setting. The firmware or the node decide.
   const six=running?state.ipv6||'off':o.ipv6;
-  text('ipv6Status',t({proxy:'taken',direct:'direct',tcp:'ipv6TCP',node:'ipv6Node',off:'ipv6Off'}[six]||(o.ipv6==='proxy'?'ipv6Limited':'blocked')));
+  text('ipv6Status',ipv6Status(six,o.ipv6));
   el('enabled').checked=on();
  }
  function feedback(value='',kind=''){
@@ -384,16 +452,23 @@ function mount(host, request, language, readonly) {
    if(next[k]&&typeof next[k]==='object'&&!Object.keys(next[k]).length)next[k]=[];
   }
   if(!next.options||!Array.isArray(next.groups)||!Array.isArray(next.nodes))throw Error();
-  const prior=state.status;
+  const prior=state.status,previous=state.options;
+  const draft=action==='refresh'&&previous?getOpts():null;
+  next.options={lans:'',clients:'',failoverGroup:'',failoverFast:false,...next.options};
   if(next.status!=='starting'||next.options.selected!==switchTarget)switchTarget='';
   state=next;
   if(action==='init')dirtyGeo=!!next.geoPending;
   const sync=['init','apply','start'].includes(action);
   // Updating the rules saves their addresses, and nothing else.
-  const saved=sync?fields.slice(1):['geo','resetGeo'].includes(action)?['geositeURL','geoipURL']:[];
+  const saved=sync?fields.slice(1):['geo','resetGeo'].includes(action)?['geositeURL','geoipURL']:
+   draft?fields.slice(1).filter(k=>draft[k]===previous[k]&&previous[k]!==next.options[k]):[];
+  if(sync||action==='refresh'||action==='deleteGroup'||action==='import'||action==='renameGroup'){
+   failoverGroups(saved.includes('failoverGroup')?next.options.failoverGroup:el('failoverGroup').value);
+  }
   saved.forEach(k=>{
    const n=el(k);n[n.type==='checkbox'?'checked':'value']=next.options[k];
   });
+  if(saved.includes('clients'))loadRules();
   if(action==='init'){
    el('custom').open=!!(next.options.direct||next.options.proxy);
    el('ownRules').open=!!(next.options.geositeURL||next.options.geoipURL);
@@ -402,7 +477,8 @@ function mount(host, request, language, readonly) {
    const managed=el('managed').value;
    // On the full UI, focus only locates a new item in the library. Only
    // "Use" changes the saved node. The E750 has an editable draft picker.
-   const selected=next.full?next.options.selected:next.focus||(sync?next.options.selected:el('selected').value);
+   const follow=sync||draft&&draft.selected===previous.selected;
+   const selected=next.full?next.options.selected:next.focus||(follow?next.options.selected:el('selected').value);
    populate(selected,next.group||el('group').value);
    if(action==='poll'||action==='refresh')listNodes(managed);
   }
@@ -456,20 +532,192 @@ function mount(host, request, language, readonly) {
   clearTimeout(timer);
   if(!disposed&&['waiting','starting'].includes(state.status)&&attempts++<65)timer=setTimeout(()=>run('poll'),attempts<=3?2000:5000);
  }
- // A background reload can fail even when both node IDs stay the same.
+ // Poll only the active status unless scheduled updates can change the lists.
+ let refreshing=false;
  async function refresh(){
   const prior=state,o=prior.options;
-  if(disposed||busy||document.hidden||!prior.full||!(o?.failover||o?.nodesEvery||o?.geoEvery)||prior.status!=='running')return;
-  const next=await request('state',{}).catch(()=>null);
-  if(disposed||busy||state!==prior||!next?.options)return;
-  if(next.status===prior.status&&next.options.selected===o.selected&&next.standby===prior.standby&&next.ipv6===prior.ipv6&&
+  const stale=()=>disposed||!host.isConnected||busy||document.hidden||state!==prior;
+  if(stale()||!o||refreshing||(['waiting','starting'].includes(prior.status)&&attempts<65))return;
+  refreshing=true;
+  try{
+   if(!prior.full||!(o.nodesEvery||o.geoEvery)){
+    const h=await call('health');
+    if(stale())return;
+    if(h?.status===prior.status&&h.ipv6===prior.ipv6&&h.selected===o.selected&&h.standby===prior.standby&&
+       h.version===prior.version&&h.upgrade===prior.upgrade&&JSON.stringify(h.lastSwitch)===JSON.stringify(prior.lastSwitch))return;
+   }
+   const next=await request('state',{});
+   if(stale()||!next?.options)return;
+   if(upgrading(next.upgrade))return followUpgrade(next.upgrade);
+   if(next.status===prior.status&&next.version===prior.version&&next.standby===prior.standby&&next.ipv6===prior.ipv6&&
+     fields.every(k=>next.options[k]===o[k])&&JSON.stringify(next.lastSwitch)===JSON.stringify(prior.lastSwitch)&&
      next.stateError===prior.stateError&&next.geoPending===prior.geoPending&&
      JSON.stringify(next.geo)===JSON.stringify(prior.geo)&&JSON.stringify(next.groups)===JSON.stringify(prior.groups)&&
      JSON.stringify(next.nodes)===JSON.stringify(prior.nodes))return;
-  // Keep unsaved form fields. Follow "starting" through to success or failure.
-  attempts=0;paint(next,'refresh');lock(false);schedule();
+   attempts=0;paint(next,'refresh');lock(false);schedule();
+  }catch(e){/* Leave the editor alone during a transient RPC failure. */}
+  finally{refreshing=false}
  }
  refresher=setInterval(refresh,15000);
+ document.addEventListener('visibilitychange',refresh);
+ let checking=false;
+ async function readDevice(){
+  if(checking||disposed||busy||readonly||!el('devicePanel').open||tab!=='diagnostics')return;
+  checking=true;el('readDevice').disabled=true;
+  const box=el('deviceStats');
+  text('deviceStats','');
+  text('deviceTips',t('testing'));show('deviceTips',true);
+  try{
+   const info=await call('diagnostics');
+   if(disposed)return;
+   if(!info?.arch||info.error)throw Error();
+   const size=n=>Number.isFinite(n)&&n>=0?(n/1024).toFixed(1)+' MiB':'—';
+   function item(key,value){
+    const row=document.createElement('div'),label=document.createElement('span'),detail=document.createElement('span');
+    row.className='row';label.textContent=t(key);detail.textContent=value||'—';row.append(label,detail);box.append(row);
+   }
+   item('deviceModel',info.model);
+   item('boardID',info.board);
+   item('firmware',info.firmware);
+   item('deviceArch',[info.target,info.arch].filter(Boolean).join(' · '));
+   item('profile',info.full?'Full':'Lite');
+   item('memory',size(info.ramKiB)+' / '+size(info.totalKiB));
+   item('flashFree',size(info.freeKiB));
+   item('tempFree',size(info.tmpKiB));
+   item('firewallBackend',info.firewall==='nft'?'nftables':info.firewall==='iptables'?'iptables':t('unavailable'));
+   item('udpSupport','TPROXY '+t(info.tproxy?'available':'unavailable')+' · ip-full '+t(info.ipFull?'available':'unavailable'));
+   item('deviceLANs',info.lanNames);
+   item('activeLAN',info.lan);
+   item('deviceStatus',t(info.status));
+   item('deviceIPv6',info.status==='running'?ipv6Status(info.ipv6||'off',state.options.ipv6):'—');
+   if(info.full)item('lastChange',switchInfo(info.lastSwitch));
+   const tips=[];
+   if(info.firewall==='none')tips.push(t('needFirewall'));
+   if(!info.ipFull||!info.tproxy)tips.push(t('needTPROXY'));
+   if(info.freeKiB>=0&&info.freeKiB<(info.full?49152:44800))tips.push(t('needStorage'));
+   if((info.tmpKiB>=0&&info.tmpKiB<18432)||(info.ramKiB>=0&&info.ramKiB<(info.downloadKiB||32768)))tips.push(t('needRAM'));
+   text('deviceTips',tips.join('\n'));show('deviceTips',!!tips.length);
+  }catch(e){if(!disposed)text('deviceTips',t('service'))}
+  finally{checking=false;el('readDevice').disabled=busy||readonly}
+ }
+ el('devicePanel').ontoggle=el('readDevice').onclick=readDevice;
+
+ // Encrypt and decrypt on the browser. The router never receives the password.
+ const cryptoReady=!!window.crypto?.subtle,chunk=18432,maxBytes=4*1024*1024,encrypted='qlite/1+aes-gcm';
+ function clearBackup(){
+  for(const key of ['backupPass','repeatPass','unlockPass','backupFile'])el(key).value='';
+  show('unlockRow',false);notify('backupNote');
+ }
+ function chooseEncryption(){
+  show('passFields',el('encrypt').checked);
+  el('backupPass').value=el('repeatPass').value='';
+ }
+ el('encrypt').checked=cryptoReady;show('encryptRow',cryptoReady);
+ show('cryptoHint',!cryptoReady);chooseEncryption();
+ el('encrypt').onchange=chooseEncryption;
+ el('backupPanel').ontoggle=()=>{if(!el('backupPanel').open)clearBackup()};
+ el('backupFile').onchange=()=>{
+  el('unlockPass').value='';
+  show('unlockRow',!!el('backupFile').files.length&&cryptoReady);
+  notify('backupNote');lock(busy);
+ };
+ const decode64=str=>Uint8Array.from(atob(str),c=>c.charCodeAt(0));
+ function encode64(data){
+  let out='';
+  // Keep non-final chunks divisible by three so there is no padding in the middle.
+  for(let i=0;i<data.length;i+=chunk)out+=btoa(String.fromCharCode(...data.subarray(i,i+chunk)));
+  return out;
+ }
+ async function backupKey(pass,salt,usage){
+  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:600000},key,{name:'AES-GCM',length:256},false,[usage]);
+ }
+ async function seal(bytes,pass){
+  const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+  const key=await backupKey(pass,salt,'encrypt');
+  const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,bytes);
+  return JSON.stringify({format:encrypted,salt:encode64(salt),iv:encode64(iv),data:encode64(new Uint8Array(cipher))});
+ }
+ async function unseal(obj,pass){
+  if(!cryptoReady)throw Error('cryptoHint');
+  if(!pass)throw Error('needPass');
+  const salt=decode64(obj.salt),iv=decode64(obj.iv),data=decode64(obj.data);
+  if(salt.length!==16||iv.length!==12||data.length>maxBytes+16)throw Error();
+  const key=await backupKey(pass,salt,'decrypt');
+  try{return new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv},key,data))}
+  catch(e){throw Error('wrongPass')}
+ }
+ function readJSON(bytes){
+  if(bytes.length>maxBytes)throw Error('backupSize');
+  const obj=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+  if(obj?.format!=='qlite/1'||!obj.state)throw Error('backupInvalid');
+ }
+ async function backupRPC(action,params){
+  if(disposed)throw Error();
+  const reply=await call(action,params).catch(()=>null);
+  if(!reply||disposed)throw Error('service');
+  if(reply.error)throw Error(reply.error);
+  return reply;
+ }
+ async function exportBackup(){
+  const protect=el('encrypt').checked,pass=el('backupPass').value;
+  if(protect&&(!cryptoReady||pass.length<10||pass!==el('repeatPass').value))throw Error('passMismatch');
+  if(!protect&&!confirm(t('plainWarning')))return;
+  let id='0',hash='',chunks=[];
+  do{
+   const reply=await backupRPC('backup',{id});
+   if(!reply.hash||hash&&hash!==reply.hash||typeof reply.id!=='string'||!reply.source||
+      reply.source.length>chunk||chunks.length>=Math.ceil(maxBytes/3*4/chunk))throw Error('backupChanged');
+   hash=reply.hash;chunks.push(reply.source);id=reply.id;
+  }while(id);
+  const bytes=decode64(chunks.join(''));
+  readJSON(bytes);
+  const file=protect?await seal(bytes,pass):bytes;
+  if(disposed)return;
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([file],{type:'application/json'}));
+  a.download='q-lite-'+(protect?'encrypted-':'backup-')+Date.now()+'.json';
+  root.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+  el('backupPass').value=el('repeatPass').value='';
+  notify('backupNote',t('exported'));
+ }
+ async function restoreBackup(){
+  if(on())throw Error('backupRunning');
+  const file=el('backupFile').files[0];
+  if(!file||file.size>6*1024*1024)throw Error('backupSize');
+  const obj=JSON.parse(await file.text());
+  const bytes=obj?.format===encrypted?await unseal(obj,el('unlockPass').value):new Uint8Array(await file.arrayBuffer());
+  readJSON(bytes);
+  if(disposed||!confirm(t('confirmRestore')))return;
+  const str=encode64(bytes);
+  let id='';
+  for(let i=0;i<str.length;i+=chunk){
+   const more=i+chunk<str.length;
+   const r=await backupRPC('restore',{source:str.slice(i,i+chunk),id,name:more?'more':'confirm'});
+   if(more?!r.id:!r.restored)throw Error('backupInvalid');
+   id=r.id;
+  }
+  clearBackup();
+  results.clear();
+  const next=await request('state',{}).catch(()=>null);
+  if(disposed)return;
+  if(next?.options){paint(next,'init');feedback();message()}
+  notify('backupNote',t(next?.options?'restored':'restoreReload'));
+ }
+ async function transfer(fn){
+  if(disposed||busy||readonly||testing)return;
+  clearTimeout(timer);lock(true);
+  notify('backupNote',t('transferring'),'pending');
+  try{
+   await fn();
+   if(el('backupNote').classList.contains('pending'))notify('backupNote');
+  }catch(e){
+   const known=['backupRunning','backupInvalid','backupChanged','backupSize','passMismatch','wrongPass','needPass','cryptoHint','disk','service','busy'];
+   if(!disposed)notify('backupNote',t(known.includes(e.message)?e.message:'backupInvalid'),'warn');
+  }finally{if(!disposed){lock(false);schedule()}}
+ }
+ el('exportBackup').onclick=()=>transfer(exportBackup);
+ el('restoreBackup').onclick=()=>transfer(restoreBackup);
  const upgrading=key=>key==='upgradeDownload'||key==='upgradeInstall';
  let upgradeTimer,missed=0;
  function followUpgrade(key){
@@ -627,5 +875,5 @@ function mount(host, request, language, readonly) {
  el('report').onclick=()=>run('report');
  el('download').onclick=()=>run('report',{download:true});
  switchTo('general');run('init');
- return ()=>{disposed=true;clearTimeout(upgradeTimer);clearTimeout(timer);clearInterval(refresher);clearSource()};
+ return ()=>{disposed=true;clearTimeout(upgradeTimer);clearTimeout(timer);clearInterval(refresher);document.removeEventListener('visibilitychange',refresh);clearSource();clearBackup()};
 }

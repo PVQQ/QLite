@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"slices"
@@ -54,6 +56,111 @@ func (b Standby) save() error {
 	return atomic(runtimeDir+"/standby", raw)
 }
 
+// Pending changes are visible to the renderer but do not count as active.
+// Only the service that has confirmed its listeners may promote a pending node.
+type pendingSwitch struct {
+	Standby
+	Reason string
+	At     int64
+}
+
+type switchEvent struct {
+	At     int64  `json:"at"`
+	Reason string `json:"reason"`
+	Result string `json:"result"`
+}
+
+func switchPending() bool {
+	_, err := os.Stat(runtimeDir + "/standby.pending")
+	return err == nil
+}
+
+func readSwitch() (p pendingSwitch, ok bool) {
+	raw, err := os.ReadFile(runtimeDir + "/standby.pending")
+	ok = err == nil && json.Unmarshal(raw, &p) == nil
+	return p, ok
+}
+
+func lastSwitch() switchEvent {
+	if p, ok := readSwitch(); ok {
+		return switchEvent{At: p.At, Reason: p.Reason, Result: "pending"}
+	}
+	var last switchEvent
+	raw, _ := os.ReadFile(runtimeDir + "/last-switch")
+	_ = json.Unmarshal(raw, &last)
+	return last
+}
+
+func noteSwitch(reason string, err error) {
+	event := switchEvent{At: time.Now().Unix(), Reason: reason, Result: "ok"}
+	if err != nil {
+		event.Result = "failed"
+	}
+	// No host, node ID, group, or error text in the event ring.
+	raw, _ := json.Marshal(event)
+	_ = atomic(runtimeDir+"/last-switch", raw)
+	record(reason, err)
+}
+
+func switchFinished(ok bool) error {
+	path := runtimeDir + "/standby.pending"
+	p, exists := readSwitch()
+	if !exists {
+		return errors.New("service")
+	}
+	if ok {
+		// Standby fields are embedded; renaming cannot leave a half-written copy.
+		if err := os.Rename(path, runtimeDir+"/standby"); err != nil {
+			return errDisk
+		}
+		noteSwitch(p.Reason, nil)
+		return nil
+	}
+	if err := os.Remove(path); err != nil {
+		return errDisk
+	}
+	noteSwitch(p.Reason, errors.New("service"))
+	return nil
+}
+
+func stageSwitch(next Standby, reason string) error {
+	if switchPending() {
+		return errors.New("busy")
+	}
+	raw, err := json.Marshal(pendingSwitch{Standby: next, Reason: reason, At: time.Now().Unix()})
+	if err != nil || atomic(runtimeDir+"/standby.pending", raw) != nil {
+		noteSwitch(reason, errDisk)
+		return errDisk
+	}
+	return nil
+}
+
+func launchPending() error {
+	err := relaunch()
+	if err != nil {
+		_ = switchFinished(false)
+	}
+	return err
+}
+
+func queueSwitch(next Standby, reason string) error {
+	if err := stageSwitch(next, reason); err != nil {
+		return err
+	}
+	return launchPending()
+}
+
+func (s State) forRender() engine.Profile {
+	if next, ok := readSwitch(); ok && engine.Full && s.Profile.Settings.Failover {
+		p := s.Profile
+		if next.Node.ID != "" {
+			p.Node, p.Settings.Selected = next.Node, next.Node.ID
+		}
+		return p
+	}
+	return s.inUse()
+}
+
 // inUse returns what the core works with, which differs from the saved profile
 // while a standby node replaces the chosen one.
 func (s State) inUse() engine.Profile {
@@ -102,6 +209,24 @@ var reachable = func() bool {
 	return false
 }
 
+func coreAPI(command string, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	argv := append([]string{"api", command, "--server=unix:" + runtimeDir + "/api"}, args...)
+	return exec.CommandContext(ctx, bundle+"/xray", argv...).Run()
+}
+
+// A rejected API change can have affected just some of the balancers.
+// The first outbounds still exist until the core exits. Select them again
+// while the wrapper prepares a replacement, even if relaunch later fails.
+var restoreOutbounds = func(p engine.Profile) {
+	p.Settings.DNSTCP = text(runtimeDir+"/dns") != "udp"
+	_, targets := p.Replacement()
+	for tag := range targets {
+		_ = coreAPI("bo", "-b", tag, tag+"@1")
+	}
+}
+
 // replaceOutbounds gives the running core another node. Connections that exist
 // already stay with the old one until they end, so its outbounds stay, too.
 var replaceOutbounds = func(p engine.Profile) error {
@@ -113,14 +238,12 @@ var replaceOutbounds = func(p engine.Profile) error {
 		return errDisk
 	}
 	defer os.Remove(path)
-	api := func(args ...string) error {
-		return exec.Command(bundle+"/xray", append([]string{"api", args[0], "--server=unix:" + runtimeDir + "/api"}, args[1:]...)...).Run()
-	}
-	if err := api("ado", path); err != nil {
+	if err := coreAPI("ado", path); err != nil {
 		return err
 	}
 	for balancer, target := range targets {
-		if err := api("bo", "-b", balancer, target); err != nil {
+		if err := coreAPI("bo", "-b", balancer, target); err != nil {
+			restoreOutbounds(p)
 			return err
 		}
 	}
@@ -139,56 +262,119 @@ func (s State) commit(pid string, fn func() error) error {
 		return err
 	}
 	// A candidate can be removed while the probes run outside the lock.
-	if now.Profile != s.Profile || !slices.Equal(now.all(), s.all()) ||
+	if switchPending() || now.Profile != s.Profile || !slices.Equal(now.all(), s.all()) ||
 		text(runtimeDir+"/pid") != pid || text(runtimeDir+"/status") != "running" {
 		return nil
 	}
 	return fn()
 }
 
+// Connecting a local UDP socket asks the kernel for a route. No packet is
+// sent directly to the Internet. A route does not prove Internet reachability.
+var hasUplink = func() bool {
+	conn, err := net.Dial("udp4", "1.1.1.1:53")
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
+}
+
+func (s State) candidates(standby Standby) []engine.Node {
+	chosen := s.Profile.Node
+	nodes := []engine.Node{s.inUse().Node}
+	if standby.Node.ID != "" {
+		// A recovered primary always has priority over a different standby.
+		nodes = append(nodes, chosen)
+	}
+	var pool []engine.Node
+	switch id := s.Profile.Settings.FailoverGroup; id {
+	case "":
+		pool = s.all()
+	case "manual":
+		pool = s.Manual
+	default:
+		if group := s.group(id); group != nil {
+			pool = group.Nodes
+		}
+	}
+	for _, n := range pool {
+		if n.ID != chosen.ID && n.ID != standby.Node.ID {
+			nodes = append(nodes, n)
+		}
+	}
+	return nodes
+}
+
+func (s State) moveTo(pid string, standby Standby, n engine.Node) error {
+	return s.commit(pid, func() error {
+		next := Standby{Node: n, Count: standby.Count}
+		if standby.Node.ID == "" {
+			next.Count++
+		}
+		if n.ID == s.Profile.Node.ID {
+			next.Node = engine.Node{}
+			return queueSwitch(next, "failback")
+		}
+		return queueSwitch(next, "failover")
+	})
+}
+
+// The controller uses this same nonblocking lock for manual probes and
+// upgrades. Contention must not count as a failed node or trigger failback.
+func watchProbes(pid string, batch []engine.Node) ([]int64, bool) {
+	unlock, err := lock("test")
+	if err != nil {
+		return nil, false
+	}
+	defer unlock()
+	if text(runtimeDir+"/pid") != pid {
+		return nil, false
+	}
+	ms, err := testNodes(batch)
+	if err == nil {
+		return ms, true
+	}
+	// One node that Xray refuses must not hide the others.
+	ms = make([]int64, len(batch))
+	for i, n := range batch {
+		if text(runtimeDir+"/pid") != pid {
+			return nil, false
+		}
+		if one, err := testNodes([]engine.Node{n}); err == nil {
+			ms[i] = one[0]
+		}
+	}
+	return ms, true
+}
+
 func watch() error {
 	s, err := read()
-	if err != nil || !engine.Full || !s.Profile.Settings.Failover || text(runtimeDir+"/status") != "running" {
+	if err != nil || !engine.Full || !s.Profile.Settings.Failover || switchPending() || text(runtimeDir+"/status") != "running" {
 		return err
 	}
-	pid, chosen, standby := text(runtimeDir+"/pid"), s.Profile.Node, readStandby()
+	pid, standby := text(runtimeDir+"/pid"), readStandby()
 	if reachable() {
 		if standby.Node.ID == "" {
 			return nil
 		}
 		return s.comeBack(pid, standby)
 	}
-	// The node in use comes first. If it passes now, or if nothing does, the
-	// uplink was the problem. Then the chosen node, then all others in the order
-	// of the list on the page.
-	nodes := []engine.Node{s.inUse().Node}
-	if standby.Node.ID != "" {
-		nodes = append(nodes, chosen)
-	}
-	seen := map[string]bool{chosen.ID: true, standby.Node.ID: true}
-	for _, n := range s.all() {
-		if !seen[n.ID] {
-			nodes = append(nodes, n)
-		}
-	}
+	nodes := s.candidates(standby)
+	var best engine.Node
+	var bestMS int64
 	for start := 0; start < len(nodes); start += testsAtOnce {
 		// With hundreds of dead nodes this takes minutes. Do not outlive the service.
 		if text(runtimeDir+"/pid") != pid {
 			return nil
 		}
 		batch := nodes[start:min(start+testsAtOnce, len(nodes))]
-		ms, err := testNodes(batch)
-		if err != nil {
-			// One node that Xray refuses must not hide the others.
-			ms = make([]int64, len(batch))
-			for i, n := range batch {
-				if one, err := testNodes([]engine.Node{n}); err == nil {
-					ms[i] = one[0]
-				}
-			}
+		ms, ok := watchProbes(pid, batch)
+		if !ok {
+			return nil
 		}
 		for i, n := range batch {
-			if ms[i] == 0 {
+			if ms[i] <= 0 {
 				continue
 			}
 			if start+i == 0 {
@@ -197,33 +383,41 @@ func watch() error {
 				}
 				// The node is fine, but the running core cannot reach it.
 				return s.commit(pid, func() error {
-					err := relaunch()
-					record("recover", err)
-					return err
+					return queueSwitch(standby, "recover")
 				})
 			}
-			return s.commit(pid, func() error {
-				next := Standby{Node: n, Count: standby.Count}
-				if standby.Node.ID == "" {
-					next.Count++
-				}
-				if n.ID == chosen.ID {
-					next.Node = engine.Node{}
-				}
-				err := next.save()
-				if err == nil {
-					err = relaunch()
-				}
-				record("failover", err)
-				return err
-			})
+			if !s.Profile.Settings.FailoverFast || n.ID == s.Profile.Node.ID {
+				return s.moveTo(pid, standby, n)
+			}
+			if bestMS == 0 || ms[i] < bestMS {
+				best, bestMS = n, ms[i]
+			}
 		}
 	}
-	return nil
+	if bestMS != 0 {
+		// A full scan can take a while. Do not disturb a node that recovered.
+		if len(nodes) > testsAtOnce && reachable() {
+			return nil
+		}
+		return s.moveTo(pid, standby, best)
+	}
+	reason := "noCandidate"
+	if !hasUplink() {
+		reason = "uplink"
+	}
+	return s.commit(pid, func() error {
+		noteSwitch(reason, errors.New("unreachable"))
+		return nil
+	})
 }
 
 func (s State) comeBack(pid string, standby Standby) error {
+	unlock, err := lock("test")
+	if err != nil {
+		return nil
+	}
 	ms, err := testNodes([]engine.Node{s.Profile.Node})
+	unlock()
 	if err != nil {
 		return err
 	}
@@ -235,15 +429,23 @@ func (s State) comeBack(pid string, standby Standby) error {
 		if standby.Steady < min(steadyCalls<<min(max(standby.Count, 1)-1, 8), maxSteady) {
 			return standby.save()
 		}
-		err := Standby{Count: standby.Count}.save()
-		// A node that drops UDP DNS needs a core that asks over TCP alone. Finding
-		// that out is part of every start.
-		if err == nil && (replaceOutbounds(s.Profile) != nil || (text(runtimeDir+"/dns") == "udp" && !answersDNS())) {
-			err = relaunch()
-		} else if err == nil {
-			followIPv6()
+		// Reserve the next state before changing anything in the core.
+		if err := stageSwitch(Standby{Count: standby.Count}, "failback"); err != nil {
+			return err
 		}
-		record("failback", err)
-		return err
+		if replaceOutbounds(s.Profile) != nil {
+			return launchPending()
+		}
+		if text(runtimeDir+"/dns") == "udp" && !answersDNS() {
+			restoreOutbounds(s.Profile)
+			return launchPending()
+		}
+		if err := switchFinished(true); err != nil {
+			restoreOutbounds(s.Profile)
+			_ = switchFinished(false)
+			return err
+		}
+		followIPv6()
+		return nil
 	})
 }
