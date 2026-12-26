@@ -46,7 +46,10 @@ func failoverState(t *testing.T, count int) *fixture {
 		t.Fatal("store")
 	}
 	full, oldTest, oldStarts, oldReach, oldLaunch, oldReplace, oldDNS := engine.Full, testNodes, starts, reachable, relaunch, replaceOutbounds, answersDNS
+	oldRestore := restoreOutbounds
+	restoreOutbounds = func(engine.Profile) {}
 	t.Cleanup(func() {
+		restoreOutbounds = oldRestore
 		engine.Full, testNodes, starts, reachable, relaunch, replaceOutbounds, answersDNS = full, oldTest, oldStarts, oldReach, oldLaunch, oldReplace, oldDNS
 	})
 	answersDNS = func() bool { f.calls = append(f.calls, "dns"); return f.dns }
@@ -560,5 +563,45 @@ func TestUplinkClassification(t *testing.T) {
 		if got := f.pass(t); got != "n0" || len(f.calls) != 0 || lastSwitch().Reason != want || lastSwitch().Result != "failed" {
 			t.Fatal("unexpected change without viable candidates", got, lastSwitch())
 		}
+	}
+}
+
+func TestUseRollbackOnFailedRestart(t *testing.T) {
+	f := failoverState(t, 2)
+	previous := Standby{Node: f.Groups[0].Nodes[1], Count: 3, Steady: 5}
+	if previous.save() != nil {
+		t.Fatal("store")
+	}
+	relaunch = func() error { return errors.New("service") }
+	initAction = func(args ...string) error {
+		if args[0] == "restart" {
+			return errors.New("service")
+		}
+		return nil
+	}
+	if _, err := change(Request{Action: "use", ID: "legacy:2"}); err == nil {
+		t.Fatal("accepted failed switch")
+	}
+	s, err := read()
+	if err != nil || s.Profile != f.Profile || readStandby() != previous || s.inUse().Node.Name != "n1" {
+		t.Fatal("lost previously confirmed node or recovery counters")
+	}
+}
+
+func TestFailbackUndoOnDNSFailure(t *testing.T) {
+	f := failoverState(t, 1)
+	f.core, f.up["n0"] = true, true
+	b := Standby{Node: f.Groups[0].Nodes[1], Count: 1, Steady: steadyCalls - 1}
+	if b.save() != nil || atomic(runtimeDir+"/dns", []byte("udp")) != nil {
+		t.Fatal("store")
+	}
+	restoreOutbounds = func(engine.Profile) { f.calls = append(f.calls, "undo") }
+	relaunch = func() error {
+		f.calls = append(f.calls, "relaunch")
+		return errors.New("service")
+	}
+	if watch() == nil || strings.Join(f.calls, ",") != "replace n0,dns,undo,relaunch" ||
+		switchPending() || readStandby() != b || lastSwitch().Result != "failed" {
+		t.Fatal("failed DNS verification left a partial change", f.calls, lastSwitch())
 	}
 }

@@ -33,8 +33,8 @@ func (s Settings) ValidPolicy() bool {
 			return false
 		}
 		seen[id] = true
-		for _, r := range id {
-			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_') {
+		for _, r := range name {
+			if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_') {
 				return false
 			}
 		}

@@ -14,7 +14,7 @@ func TestNetworkPolicy(t *testing.T) {
 	if !s.ValidPolicy() || !slices.Equal(s.Networks(), []string{"lan"}) {
 		t.Fatal("empty settings must keep the original LAN")
 	}
-	for _, names := range []string{"lan lan", "lan wan", "lo", "wwan", "wan6", "loopback", "a/b", "guest;reboot", "lan guest*"} {
+	for _, names := range []string{"lan lan", "lan wan", "lo", "wwan", "wan6", "loopback", "a/b", "guest;reboot", "lan guest*", "Kelvin", "a b c d e f g h i"} {
 		s.LANs = names
 		if s.Valid() {
 			t.Fatal(names)

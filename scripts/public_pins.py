@@ -26,7 +26,7 @@ def main(tag, platforms, owner):
         if tag != 'v' + VERSIONS[arch]:
             raise ValueError('tag does not match platform')
         names += [f'q-lite-{arch}.tgz', f'Q-Lite-{arch.upper()}.pyz']
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory(dir=build) as folder:
         downloaded = Path(folder)
         for name in names:
             url = f'https://github.com/{owner}/QLite/releases/download/{tag}/{name}'

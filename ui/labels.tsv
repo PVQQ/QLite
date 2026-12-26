@@ -246,7 +246,7 @@ lan	Selected LAN unavailable. Check interface names and IPv4 addresses in Diagno
 policy	Check network and device rules. Multiple LANs and device rules require nftables and, for UDP, nft TPROXY.	请检查网络与设备规则。多局域网和设备分流需要 nftables，接管 UDP 还需要 nft TPROXY。	請檢查網路與裝置規則。多區域網路與裝置分流需要 nftables，接管 UDP 還需要 nft TPROXY。
 failoverGroup	Standby group	备用节点分组	備用節點群組
 failoverFast	Prefer lower latency	优先选择低延迟节点	優先選擇低延遲節點
-fastHint	Off uses the list order. On compares response times among available candidates.	关闭时按列表顺序选择，开启后比较可用备用节点的响应时间。	關閉時依清單順序選擇，開啟後比較可用備用節點的回應時間。
+fastHint	Off uses list order. On compares response times. Changing groups affects the next selection only.	关闭时按列表顺序选择，开启后比较响应时间。更改分组从下次选择备用节点时生效。	關閉時依清單順序選擇，開啟後比較回應時間。變更群組從下次選擇備用節點時生效。
 allGroups	All nodes	全部节点	全部節點
 missingGroup	Group no longer available	分组已失效	群組已失效
 fallbackInUse	Choose another standby group or All nodes before deleting this group.	请先在自动切换设置中更换备用分组或选全部节点，再删除此分组。	請先在自動切換設定中更換備用群組或選全部節點，再刪除此群組。

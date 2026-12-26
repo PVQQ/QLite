@@ -65,8 +65,15 @@ func availableInterfaces() string {
 	}
 	var names []string
 	for _, row := range strings.Fields(out) {
-		if name, ok := strings.CutPrefix(row, "network.interface."); ok && name != "" && name != "loopback" &&
-			!strings.HasPrefix(name, "wan") {
+		name, match := strings.CutPrefix(row, "network.interface.")
+		id := strings.ToLower(name)
+		if !match || id == "" || len(id) > 32 || id == "loopback" || id == "lo" ||
+			strings.HasPrefix(id, "wan") || strings.HasPrefix(id, "wwan") {
+			continue
+		}
+		if strings.IndexFunc(id, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_')
+		}) < 0 {
 			names = append(names, name)
 		}
 	}

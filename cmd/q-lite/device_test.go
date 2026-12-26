@@ -57,3 +57,16 @@ func TestDeviceParsing(t *testing.T) {
 		t.Fatal("firmware", release)
 	}
 }
+
+func TestReportRejectsUnknownMarkers(t *testing.T) {
+	s := testState(t)
+	for _, file := range []string{"dns", "cn", "status", "ipv6"} {
+		if atomic(runtimeDir+"/"+file, []byte("private-token")) != nil {
+			t.Fatal("store")
+		}
+	}
+	s.Profile.Settings.Fetch, s.Profile.Settings.IPv6 = "private-token", "private-token"
+	if strings.Contains(report(s), "private-token") {
+		t.Fatal("diagnostic log included arbitrary data")
+	}
+}

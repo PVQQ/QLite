@@ -298,7 +298,11 @@ same_file() {
 start_checked() {
     /etc/init.d/q-lite start || return 1
     n=0
-    until [ "$(cat /var/run/q-lite/status 2>/dev/null)" = running ]; do
+    while :; do
+        case "$(cat /var/run/q-lite/status 2>/dev/null)" in
+            running) return 0 ;;
+            core|timeout|firewall|config|bridge|tproxy|lan|policy|ipv6Unavailable) return 1 ;;
+        esac
         [ "$n" -lt 180 ] || return 1
         sleep 1
         n=$((n+1))

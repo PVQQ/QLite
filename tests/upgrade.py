@@ -29,6 +29,7 @@ case "$1" in
  stop) echo off >{status};;
  start)
     if [ '{failure}' = start ] && [ ! -e {base}/old ]; then exit 1; fi
+    if [ '{failure}' = async ] && [ ! -e {base}/old ]; then echo core >{status}; exit 0; fi
     echo running >{status};;
 esac
 """)
@@ -70,7 +71,7 @@ jsonfilter() { cat; }"""
         command = ['sh', '-c', script, 'upgrade', 'install', 'mipsel', str(archive),
                    '0.5.2' if failure == 'version' else '0.5.1'] if method == 'web' else ['sh', 'install.sh']
         result = subprocess.run(command, cwd=root, timeout=10, capture_output=True)
-        if running and failure in ('rpc', 'start'):
+        if running and failure in ('rpc', 'start', 'async'):
             assert b'Q RESTORED' in result.stdout, result
         assert (result.returncode == 0) == (not failure), result
         assert (base / 'old').exists() == bool(failure), result
@@ -84,9 +85,11 @@ for active in (True, False):
     for error in ('', 'rpc', 'manifest', 'version'):
         exercise(active, error)
 exercise(True, 'start')
+exercise(True, 'async')
 
 for method in ('ssh', 'offline'):
     for active in (True, False):
         for error in ('', 'rpc'):
             exercise(active, error, method)
     exercise(True, 'start', method)
+    exercise(True, 'async', method)

@@ -318,6 +318,14 @@ for shell in [['sh']] + ([['busybox', 'ash']] if shutil.which('busybox') else []
         assert (state / 'standby').read_text() == '2'
     assert run('tcp', 0, during=pending)[1][-1] == 'control switch-done'
 
+    def failed_switch(root):
+        state = root / 'state'
+        for name in ('standby.pending', 'failed', 'again'):
+            (state / name).touch()
+        os.kill(int((state / 'pid').read_text()), signal.SIGUSR1)
+    got, calls = run('tcp', 0, during=failed_switch, wait=8)
+    assert got == 'core' and calls[-1] == 'control switch-failed', calls
+
     # A changed bridge and IPv4 address require new sockets and fresh guards.
     def moved(root):
         state = root / 'state'

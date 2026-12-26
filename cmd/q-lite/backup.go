@@ -20,14 +20,14 @@ import (
 
 // Each RPC must also fit the GL UI's 32,000-byte action limit.
 const (
-	backupLimit = 4 << 20
-	backupChunk = 18432
+	backupLimit  = 4 << 20
+	backupChunk  = 18432
 	backupFormat = "qlite/1"
 )
 
 var (
-	errBackup = errors.New("backupInvalid")
-	errBackupSize = errors.New("backupSize")
+	errBackup        = errors.New("backupInvalid")
+	errBackupSize    = errors.New("backupSize")
 	errBackupRunning = errors.New("backupRunning")
 )
 
@@ -126,7 +126,7 @@ func restoreBackup(req Request) (M, error) {
 		if e != nil {
 			return nil, errDisk
 		}
-		if size-int64(len(ticket))+int64(len(b)) > backupLimit {
+		if max(size-int64(len(ticket)), 0)+int64(len(b)) > backupLimit {
 			return nil, errBackupSize
 		}
 		if req.Name == "more" {
@@ -142,7 +142,7 @@ func restoreBackup(req Request) (M, error) {
 			keep = true
 			return M{"id": hex.EncodeToString(ticket[:])}, nil
 		}
-		before := int(size)-len(ticket)
+		before := int(size) - len(ticket)
 		raw := make([]byte, before+len(b))
 		if _, e = f.ReadAt(raw[:before], int64(len(ticket))); e != nil {
 			return nil, errDisk
@@ -157,19 +157,40 @@ func restoreBackup(req Request) (M, error) {
 // Nodes for them. A compact malformed array can otherwise exhaust a small router.
 func compactBackup(raw []byte) bool {
 	d := json.NewDecoder(bytes.NewReader(raw))
-	values := 0
+	var stack [8]json.Delim
+	depth, objects := 0, 0
 	for {
 		t, err := d.Token()
 		if err == io.EOF {
-			return true
+			return depth == 0
 		}
 		if err != nil {
 			return false
 		}
-		if t == json.Delim('{') || t == nil {
-			values++
-			if values > maxGroups+maxNodes+16 {
+		// The schema has just two kinds of arrays: groups and nodes.
+		// Every entry must be an object. This also rejects null entries.
+		delim, _ := t.(json.Delim)
+		if depth != 0 && stack[depth-1] == '[' && delim != '{' && delim != ']' {
+			return false
+		}
+		switch delim {
+		case '{', '[':
+			if depth >= len(stack) {
 				return false
+			}
+			if delim == '{' {
+				objects++
+				if objects > maxGroups+maxNodes+16 {
+					return false
+				}
+			}
+			stack[depth] = delim
+			depth++
+		case '}', ']':
+			depth--
+			if depth == 0 {
+				_, err := d.Token()
+				return err == io.EOF
 			}
 		}
 	}
@@ -182,7 +203,7 @@ func installBackup(raw []byte) (M, error) {
 	var data snapshot
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	if !utf8.Valid(raw) || !compactBackup(raw) || d.Decode(&data) != nil || d.Decode(new(any)) != io.EOF ||
+	if !utf8.Valid(raw) || !compactBackup(raw) || d.Decode(&data) != nil ||
 		data.Format != backupFormat || !validSnapshot(data.State) {
 		return nil, errBackup
 	}

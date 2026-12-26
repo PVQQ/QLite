@@ -39,6 +39,8 @@ def check_package(arch, installer, owner):
             raise ValueError('unexpected web preflight')
         if tar.extractfile('install.sh').read() != (ROOT / 'scripts/install.sh').read_bytes():
             raise ValueError('unexpected setup script')
+        if tar.extractfile('pkg/policy').read() != (ROOT / 'root/usr/lib/q-lite/policy').read_bytes():
+            raise ValueError('missing or unexpected device rules')
         for tier, limit in [('lite', 44800), ('full', 49152)]:
             members = [m for m in tar if tier == 'full' or m.name.split('/')[0] != 'full']
             peak = sum(max(1, (m.size + 4095) // 4096) * 4 for m in members)

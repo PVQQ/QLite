@@ -19,7 +19,7 @@ func TestServiceStates(t *testing.T) {
 		t.Fatal(err, err2)
 	}
 	found := map[string]bool{}
-	for _, m := range regexp.MustCompile(`\b(?:fail |status |why=)([a-z]+)\b`).FindAllStringSubmatch(string(run), -1) {
+	for _, m := range regexp.MustCompile(`\b(?:fail |status |why=)([a-z][a-zA-Z0-9]*)\b`).FindAllStringSubmatch(string(run), -1) {
 		found[m[1]] = true
 	}
 	if !found["running"] || !found["tproxy"] || !found["bridge"] || len(found) < 9 {

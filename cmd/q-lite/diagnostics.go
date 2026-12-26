@@ -134,8 +134,14 @@ func applyProfile(old State, p engine.Profile, action string, restart bool) erro
 		if !engine.Full || !takesOver() || !onlyCore(old.Profile.Settings, p.Settings) {
 			err = initAction("restart")
 		} else if action == "use" || old.Profile.Node.ID != p.Node.ID {
+			// If both launch paths fail, the old core may still be
+			// serving the standby. Restore its health counters as well.
+			previous := readStandby()
 			if (Standby{}).save() != nil || relaunch() != nil {
 				err = initAction("restart")
+				if err != nil && active() {
+					_ = previous.save()
+				}
 			}
 		} else {
 			// Applying new GEO files alone must not force a failback.
@@ -152,7 +158,7 @@ func applyProfile(old State, p engine.Profile, action string, restart bool) erro
 // The event ring is kept on tmpfs. Never store raw errors, URLs or node fields.
 func record(action string, err error) {
 	switch action {
-	case "dnsCheck", "check", "apply", "start", "stop", "import", "geo", "resetGeo", "saveNode", "deleteNode", "renameGroup", "deleteGroup", "use", "failover", "failback", "recover", "autoNodes", "autoGeo":
+	case "dnsCheck", "check", "apply", "start", "stop", "import", "geo", "resetGeo", "saveNode", "deleteNode", "renameGroup", "deleteGroup", "use", "failover", "failback", "recover", "uplink", "noCandidate", "autoNodes", "autoGeo":
 	default:
 		return
 	}
@@ -174,7 +180,7 @@ func report(s State) string {
 	o := s.Profile.Settings
 	status := text(runtimeDir + "/status")
 	switch status {
-	case "running", "off", "waiting", "starting", "core", "config", "firewall", "tproxy", "bridge", "timeout":
+	case "running", "off", "waiting", "starting", "core", "config", "firewall", "tproxy", "bridge", "timeout", "lan", "policy", "ipv6Unavailable":
 	default:
 		status = "unknown"
 	}
@@ -185,7 +191,14 @@ func report(s State) string {
 	fmt.Fprintf(&b, "Q Lite %s / Xray-core %s\n%s\nstate=%s mode=%s udp=%t quic=%t boot=%t\n", version, coreVersion, time.Now().UTC().Format(time.RFC3339), status, mode, o.UDP, o.AllowsQUIC(), o.Boot)
 	_, udp := os.Stat(runtimeDir + "/udp")
 	_, table := os.Stat(runtimeDir + "/table")
-	bypass := strings.Join(strings.Fields(text(runtimeDir+"/cn")), "+")
+	var features []string
+	for _, feature := range strings.Fields(text(runtimeDir + "/cn")) {
+		switch feature {
+		case "tcp", "udp", "quic":
+			features = append(features, feature)
+		}
+	}
+	bypass := strings.Join(features, "+")
 	if bypass == "" {
 		bypass = "none"
 	}
@@ -194,7 +207,13 @@ func report(s State) string {
 	if six == "" {
 		six = "none"
 	}
-	fmt.Fprintf(&b, "ipv6=%s ipv6_rules=%s\n", o.IPv6, six)
+	ipv6 := o.IPv6
+	switch ipv6 {
+	case "auto", "direct", "proxy", "block":
+	default:
+		ipv6 = "unknown"
+	}
+	fmt.Fprintf(&b, "ipv6=%s ipv6_rules=%s\n", ipv6, six)
 	for _, name := range []string{"tcp_rmem", "tcp_wmem"} {
 		if f := strings.Fields(text("/proc/sys/net/ipv4/" + name)); len(f) == 3 {
 			if v, e := strconv.Atoi(f[2]); e == nil {
@@ -202,11 +221,18 @@ func report(s State) string {
 			}
 		}
 	}
-	fmt.Fprintf(&b, "fetch=%s nodes_every=%d geo_every=%d hour=%d own_rules=%t\n", o.Fetch, o.NodesEvery, o.GeoEvery, o.Hour, o.GeositeURL+o.GeoIPURL != "")
+	fetch := o.Fetch
+	switch fetch {
+	case "auto", "direct", "proxy":
+	default:
+		fetch = "unknown"
+	}
+	fmt.Fprintf(&b, "fetch=%s nodes_every=%d geo_every=%d hour=%d own_rules=%t\n", fetch, o.NodesEvery, o.GeoEvery, o.Hour, o.GeositeURL+o.GeoIPURL != "")
 	if standby := readStandby(); engine.Full && o.Failover {
 		fmt.Fprintf(&b, "failover=on standby_in_use=%t failures=%d\n", standby.Node.ID != "", standby.Count)
 	}
-	if dns := text(runtimeDir + "/dns"); dns != "" {
+	switch dns := text(runtimeDir + "/dns"); dns {
+	case "udp", "tcp", "off", "tcp-after-probe":
 		fmt.Fprintf(&b, "proxy_dns=%s\n", dns)
 	}
 	for _, line := range strings.Split(text("/proc/meminfo"), "\n") {
@@ -261,7 +287,7 @@ func report(s State) string {
 				continue
 			}
 			switch f[1] {
-			case "dnsCheck", "check", "apply", "start", "stop", "import", "geo", "resetGeo", "saveNode", "deleteNode", "renameGroup", "deleteGroup", "use", "failover", "failback", "recover", "autoNodes", "autoGeo", "waiting", "starting", "off", "running", "core", "config", "timeout", "tproxy", "bridge", "firewall":
+			case "dnsCheck", "check", "apply", "start", "stop", "import", "geo", "resetGeo", "saveNode", "deleteNode", "renameGroup", "deleteGroup", "use", "failover", "failback", "recover", "uplink", "noCandidate", "autoNodes", "autoGeo", "waiting", "starting", "off", "running", "core", "config", "timeout", "tproxy", "bridge", "firewall", "lan", "policy", "ipv6Unavailable":
 				fmt.Fprintln(&b, f[0], f[1], f[2])
 			}
 		}

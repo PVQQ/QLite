@@ -32,6 +32,7 @@ CN4, CN6, CN_DNS = '114.114.114.80', '240e::80', '223.5.5.5'
 WORLD4, WORLD6, WORLD_DNS, WORLD_DNS6 = '93.184.216.34', '2606:2800:220:1::80', '1.1.1.1', '2606:4700:4700::1111'
 NODE4, NODE6, ROUTER_WAN6 = '198.51.100.7', '2001:db8:7::7', '2001:db8:2::2'
 CLIENT4, CLIENT6, LAN4, LAN6 = '192.168.8.10', '2001:db8:1::10', '192.168.8.1', '2001:db8:1::1'
+GUEST4, GUEST6, GATE4, GATE6 = '192.168.9.10', '2001:db8:9::10', '192.168.9.1', '2001:db8:9::1'
 CN_NAME, WORLD_NAME = 'www.baidu.com', 'www.google.com'
 
 
@@ -211,10 +212,10 @@ def expect(title, got, want):
 # --- The network ---
 
 def build():
-    for name in ('client', 'router', 'internet', 'node'):
+    for name in ('client', 'guest', 'router', 'internet', 'node'):
         sh(f'ip netns add {name}')
         ns(name, 'ip link set lo up; sysctl -qw net.ipv6.conf.all.accept_dad=0 net.ipv6.conf.default.accept_dad=0')
-    for a, b in (('client', 'router'), ('router', 'internet'), ('node', 'internet')):
+    for a, b in (('client', 'router'), ('guest', 'router'), ('router', 'internet'), ('node', 'internet')):
         sh(f'ip link add {a}-{b} netns {a} type veth peer name {b}-{a} netns {b}')
         ns(a, f'ip link set {a}-{b} up')
         ns(b, f'ip link set {b}-{a} up')
@@ -223,10 +224,11 @@ def build():
     ns('internet', 'sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1')
     for where, dev, four, six in (
             ('client', 'client-router', CLIENT4 + '/24', CLIENT6 + '/64'), ('router', 'br-lan', LAN4 + '/24', LAN6 + '/64'),
+            ('guest', 'guest-router', GUEST4 + '/24', GUEST6 + '/64'), ('router', 'router-guest', GATE4 + '/24', GATE6 + '/64'),
             ('router', 'router-internet', '203.0.113.2/24', ROUTER_WAN6 + '/64'), ('internet', 'internet-router', '203.0.113.1/24', '2001:db8:2::1/64'),
             ('node', 'node-internet', NODE4 + '/24', NODE6 + '/64'), ('internet', 'internet-node', '198.51.100.1/24', '2001:db8:7::1/64')):
         ns(where, f'ip addr add {four} dev {dev}; ip -6 addr add {six} dev {dev} nodad')
-    for where, four, six in (('client', LAN4, LAN6), ('router', '203.0.113.1', '2001:db8:2::1'), ('node', '198.51.100.1', '2001:db8:7::1')):
+    for where, four, six in (('client', LAN4, LAN6), ('guest', GATE4, GATE6), ('router', '203.0.113.1', '2001:db8:2::1'), ('node', '198.51.100.1', '2001:db8:7::1')):
         ns(where, f'ip route add default via {four}; ip -6 route add default via {six}')
     # Linux leaves out some ICMP errors when many are due at once. We look for each.
     ns('router', 'sysctl -qw net.ipv6.icmp.ratelimit=0')
@@ -234,6 +236,7 @@ def build():
     ns('router', 'cd /proc/sys/net/bridge && echo 0 >bridge-nf-call-ip6tables && echo 0 >bridge-nf-call-iptables', False)
     # The router does not translate, so a server sees who really asked.
     ns('internet', 'ip route add 192.168.8.0/24 via 203.0.113.2; ip -6 route add 2001:db8:1::/64 via 2001:db8:2::2')
+    ns('internet', 'ip route add 192.168.9.0/24 via 203.0.113.2; ip -6 route add 2001:db8:9::/64 via 2001:db8:2::2')
     for address in (CN4, CN_DNS, WORLD4, WORLD_DNS):
         ns('internet', f'ip addr add {address}/32 dev lo')
     for address in (CN6, WORLD6, WORLD_DNS6, '2001:4860:4860::8888'):
@@ -270,7 +273,7 @@ def start_node(xray, tmp):
 def install(control, xray, tmp):
     for path in (LIB, HOME, RUN):
         path.mkdir(parents=True, exist_ok=True)
-    for name in ('run', 'firewall', 'firewall6'):
+    for name in ('run', 'firewall', 'firewall6', 'policy'):
         shutil.copy(ROOT / 'root/usr/lib/q-lite' / name, LIB)
         # Routers use BusyBox, but not always its own ip command, which knows fewer tables.
         text = (LIB / name).read_text()
@@ -285,8 +288,8 @@ def install(control, xray, tmp):
     Path('/etc/init.d/q-lite').chmod(0o755)
     stubs = Path(tmp, 'bin')
     stubs.mkdir()
-    (stubs / 'ubus').write_text('#!/bin/sh\necho {}\n')
-    (stubs / 'jsonfilter').write_text(f'#!/bin/sh\ncase "$*" in *l3_device*) echo br-lan;; *) echo {LAN4};; esac\n')
+    (stubs / 'ubus').write_text('#!/bin/sh\necho "$2"\n')
+    (stubs / 'jsonfilter').write_text(f'#!/bin/sh\ncase "$*" in *network.interface.guest*l3_device*) echo router-guest;; *network.interface.guest*) echo {GATE4};; *l3_device*) echo br-lan;; *) echo {LAN4};; esac\n')
     (stubs / 'ip6tables').write_text(f"""#!/bin/sh
 [ ! -e {BUSY} ] || exit 4
 case "$*" in *'-N Q_LITE_V6') [ ! -e {BUSY_ONCE} ] || {{ rm {BUSY_ONCE}; exit 4; }};; esac
@@ -312,7 +315,7 @@ class Service:
 
     def start(self, path=None, **options):
         state = self.rpc(action='state')
-        self.rpc(action='apply', options={**state['options'], 'selected': self.id, 'mode': 'split', 'udp': True, 'quic': False, 'proxy': '', 'direct': '', 'fallback': 'proxy', 'ipv6': 'block', **options})
+        self.rpc(action='apply', options={**state['options'], 'selected': self.id, 'mode': 'split', 'udp': True, 'quic': False, 'proxy': '', 'direct': '', 'fallback': 'proxy', 'ipv6': 'block', 'lans': '', 'clients': '', **options})
         self.proc = subprocess.Popen(['ip', 'netns', 'exec', 'router', LIB / 'run', 'manual'], env=dict(os.environ, PATH=path or self.path), start_new_session=True)
         for _ in range(600):
             time.sleep(0.1)
@@ -515,6 +518,42 @@ def main(control, xray):
     expect('a server that got IPv6 later', ask(**WEB), whole | FOUR)
     service.stop()
 
+    # Access is opt-in. A working secondary LAN never joins by discovery.
+    guest = {'four tcp': GUEST4, 'four udp': GUEST4, 'world tcp': GUEST6, 'world udp': GUEST6}
+    assert service.start(ipv6='auto') == 'proxy'
+    expect('unselected guest', ask('guest', **WEB), guest)
+    service.stop()
+
+    # Share only the selected links, including DNS replies to link-local clients.
+    assert service.start(ipv6='auto', lans='lan guest') == 'proxy', service.ipv6()
+    assert (RUN / 'devices').read_text().split() == ['br-lan', 'router-guest']
+    local = re.search(r'inet6 (fe80::\S+)/', ns('router', 'ip -6 addr show dev router-guest'))[1] + '%guest-router'
+    expect('selected guest', ask('guest', **WEB, local=('dns', local, WORLD_NAME, 1), gateway=('dns', GATE4, WORLD_NAME, 1)),
+           {'four tcp': NODE4, 'four udp': NODE4, 'world tcp': NODE6, 'world udp': NODE6, 'local': WORLD4, 'gateway': WORLD4})
+    service.stop()
+
+    # The MAC overrides both guest prefixes. An exact default overrides the
+    # following prefix on IPv6, while IPv4 is always proxied (including CN).
+    mac = ns('guest', 'cat /sys/class/net/guest-router/address').strip()
+    clients = f'{mac} direct\n{CLIENT6} default\n2001:db8::/32 global\n192.168.0.0/16 global'
+    assert service.start(ipv6='auto', lans='lan guest', clients=clients) == 'proxy', service.ipv6()
+    forced = {'four tcp': NODE4, 'four udp': NODE4, 'four cn': NODE4, 'udp cn': NODE4, 'world tcp': NODE6, 'world udp': NODE6}
+    cn_udp = {'udp cn': ('udp', CN4, 5000)}
+    expect('ordered IPv4 / IPv6 policy', ask(**WEB, **cn_udp), forced | straight)
+    expect('direct by MAC', ask('guest', **WEB), guest | {'world quic': GUEST6})
+    ports = {'tcp': ('tcp', LAN4, 19536, 2), 'udp': ('udp', LAN4, 19537, 2), 'tcp6': ('tcp', OWN, 19536, 2), 'udp6': ('udp', OWN, 19537, 2)}
+    expect('internal policy listeners', ask(**ports), {k: 'silent' for k in ports})
+    # Deleting only a rule or route must trigger repairs with the same policy.
+    ns('router', 'ip -4 rule del pref 109; ip -6 route del local ::/0 dev lo table 19534')
+    time.sleep(12)
+    assert '109:' in ns('router', 'ip -4 rule') and 'dev lo' in ns('router', 'ip -6 route show table 19534')
+    expect('UDP route repair', ask(**WEB, **cn_udp), forced | straight)
+    service.stop()
+
+    assert service.start(ipv6='auto', clients=f'{CLIENT6} global\n{CLIENT4} direct') == 'proxy'
+    expect('IPv6 global and IPv4 direct', ask(**WEB), {'cn tcp': NODE6, 'cn udp': NODE6, 'four tcp': CLIENT4, 'four udp': CLIENT4})
+    service.stop()
+
     lite(service, none)
 
     # TPROXY for ip6tables only, as on many routers.
@@ -598,4 +637,4 @@ if __name__ == '__main__':
         try:
             main(*sys.argv[1:])
         finally:
-            sh('for n in client router internet node; do ip netns pids $n | xargs -r kill; ip netns del $n; done', False)
+            sh('for n in client guest router internet node; do ip netns pids $n | xargs -r kill; ip netns del $n; done', False)

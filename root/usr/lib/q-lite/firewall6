@@ -303,6 +303,7 @@ block() {
 }
 if ! block; then
     down || exit 1
+    if [ ! -e /proc/net/if_inet6 ]; then echo off >"$d/ipv6"; exit 0; fi
     # The ip6tables fallback protects only one LAN. Never present that as
     # protection of the entire selected set.
     [ ! -f "$d/multi" ] || exit 45

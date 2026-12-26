@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -122,7 +123,7 @@ func switchFinished(ok bool) error {
 	return nil
 }
 
-func queueSwitch(next Standby, reason string) error {
+func stageSwitch(next Standby, reason string) error {
 	if switchPending() {
 		return errors.New("busy")
 	}
@@ -131,10 +132,22 @@ func queueSwitch(next Standby, reason string) error {
 		noteSwitch(reason, errDisk)
 		return errDisk
 	}
-	if err = relaunch(); err != nil {
+	return nil
+}
+
+func launchPending() error {
+	err := relaunch()
+	if err != nil {
 		_ = switchFinished(false)
 	}
 	return err
+}
+
+func queueSwitch(next Standby, reason string) error {
+	if err := stageSwitch(next, reason); err != nil {
+		return err
+	}
+	return launchPending()
 }
 
 func (s State) forRender() engine.Profile {
@@ -196,6 +209,24 @@ var reachable = func() bool {
 	return false
 }
 
+func coreAPI(command string, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	argv := append([]string{"api", command, "--server=unix:" + runtimeDir + "/api"}, args...)
+	return exec.CommandContext(ctx, bundle+"/xray", argv...).Run()
+}
+
+// A rejected API change can have affected just some of the balancers.
+// The first outbounds still exist until the core exits. Select them again
+// while the wrapper prepares a replacement, even if relaunch later fails.
+var restoreOutbounds = func(p engine.Profile) {
+	p.Settings.DNSTCP = text(runtimeDir+"/dns") != "udp"
+	_, targets := p.Replacement()
+	for tag := range targets {
+		_ = coreAPI("bo", "-b", tag, tag+"@1")
+	}
+}
+
 // replaceOutbounds gives the running core another node. Connections that exist
 // already stay with the old one until they end, so its outbounds stay, too.
 var replaceOutbounds = func(p engine.Profile) error {
@@ -207,14 +238,12 @@ var replaceOutbounds = func(p engine.Profile) error {
 		return errDisk
 	}
 	defer os.Remove(path)
-	api := func(args ...string) error {
-		return exec.Command(bundle+"/xray", append([]string{"api", args[0], "--server=unix:" + runtimeDir + "/api"}, args[1:]...)...).Run()
-	}
-	if err := api("ado", path); err != nil {
+	if err := coreAPI("ado", path); err != nil {
 		return err
 	}
 	for balancer, target := range targets {
-		if err := api("bo", "-b", balancer, target); err != nil {
+		if err := coreAPI("bo", "-b", balancer, target); err != nil {
+			restoreOutbounds(p)
 			return err
 		}
 	}
@@ -376,17 +405,23 @@ func (s State) comeBack(pid string, standby Standby) error {
 		if standby.Steady < min(steadyCalls<<min(max(standby.Count, 1)-1, 8), maxSteady) {
 			return standby.save()
 		}
-		next := Standby{Count: standby.Count}
-		// Keep existing connections when the API accepts the new outbounds.
-		// Otherwise publish no change until the replacement core is ready.
-		if replaceOutbounds(s.Profile) != nil || (text(runtimeDir+"/dns") == "udp" && !answersDNS()) {
-			return queueSwitch(next, "failback")
+		// Reserve the next state before changing anything in the core.
+		if err := stageSwitch(Standby{Count: standby.Count}, "failback"); err != nil {
+			return err
 		}
-		err := next.save()
-		if err == nil {
-			followIPv6()
+		if replaceOutbounds(s.Profile) != nil {
+			return launchPending()
 		}
-		noteSwitch("failback", err)
-		return err
+		if text(runtimeDir+"/dns") == "udp" && !answersDNS() {
+			restoreOutbounds(s.Profile)
+			return launchPending()
+		}
+		if err := switchFinished(true); err != nil {
+			restoreOutbounds(s.Profile)
+			_ = switchFinished(false)
+			return err
+		}
+		followIPv6()
+		return nil
 	})
 }
