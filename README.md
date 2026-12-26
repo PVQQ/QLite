@@ -1,6 +1,6 @@
 # Q Lite
 
-Q Lite 是一款轻量代理客户端，适用于 GL.iNet 路由器和运行 OpenWrt 的 [Cudy TR3000](docs/install.md#cudy-tr3000)。支持 VLESS、Trojan、VMess、Shadowsocks 和 Hysteria2，多订阅管理和 DNS 分流。
+Q Lite 是一款轻量代理客户端，适用于 GL.iNet 路由器和运行 OpenWrt 的 [Cudy、TP-Link、小米、华硕、Linksys 等设备](docs/devices.md)。支持 VLESS、Trojan、VMess、Shadowsocks 和 Hysteria2，多订阅管理和 DNS 分流。
 
 装在路由器上，连上它的手机、电脑和电视就不用各自装代理软件。默认大陆网站直连，其他网站走你的节点。所有设置都在路由器后台完成，用手机也能操作。
 
@@ -25,7 +25,23 @@ Lite 和 Full 均可[手动更新 GEO](docs/routing.md#geo-规则更新)。Full 
 
 ## 机型与安装包
 
-安装脚本按固件架构自动选包，支持 ARM32、ARM64、MIPS 和 MIPSEL。其他 GL.iNet 机型也可先[检查兼容性](docs/install.md#检查兼容性)。
+安装脚本按固件架构自动选包，支持 ARM32、ARM64、MIPS 和 MIPSEL。安装前可先[检查兼容性](docs/install.md#检查兼容性)。
+
+### OpenWrt 路由器
+
+[完整机型表和硬件版本](docs/devices.md) · [安装条件和 UDP 组件](docs/install.md#openwrt-路由器)
+
+| 架构 | 部分机型 |
+|---|---|
+| ARM64 | Cudy TR3000、WR3000U/E/H/P/S、WBR3000UAX、M3000，TP-Link TL-XDR4288/6086/6088、TL-XTR8488，小米 AX3000T、Redmi AX6000，华硕 TUF-AX6000，OpenWrt One、NanoPi R4S/R5S/R6S |
+| MIPSEL | TP-Link ER605 v2、Redmi AC2100、Ubiquiti EdgeRouter X |
+| ARM32 | Linksys EA8300、MR8300、MR9000 |
+
+需要带 LuCI 的 OpenWrt。不同硬件版本和分区的可用空间差异很大，请按板号核对。除 TR3000 外，本表新增机型的离线安装和内置网页升级从 v0.5.1 起支持。
+
+### GL.iNet 路由器
+
+其他 GL.iNet 机型也可运行安装脚本的 `--check` 检查。
 
 | 型号 | 产品名 | 架构 | 安装包 |
 |---|---|---|---|
@@ -43,7 +59,6 @@ Lite 和 Full 均可[手动更新 GEO](docs/routing.md#geo-规则更新)。Full 
 | GL-X2000 | Spitz Plus | ARM64 | `q-lite-arm64.tgz` |
 | GL-X3000 | Spitz AX | ARM64 | `q-lite-arm64.tgz` |
 | GL-XE3000 | Puli AX | ARM64 | `q-lite-arm64.tgz` |
-| [Cudy TR3000](docs/install.md#cudy-tr3000) | 需要 OpenWrt | ARM64 | `q-lite-arm64.tgz` |
 | GL-AR750S | Slate | MIPS | `q-lite-mips.tgz` |
 | GL-E750 | Mudi | MIPS | `q-lite-mips.tgz` |
 | GL-E750V2 | Mudi V2 | MIPS | `q-lite-mips.tgz` |
@@ -61,11 +76,13 @@ Lite 和 Full 均可[手动更新 GEO](docs/routing.md#geo-规则更新)。Full 
 curl -fsSL https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh -o /tmp/qlite-install.sh && sh /tmp/qlite-install.sh
 ```
 
+如果提示找不到 `curl`，请用 [wget 安装](docs/install.md#ssh-安装)。
+
 1. 刷新路由器后台，打开 **APPLICATIONS → Q Lite** 或 **LuCI → 服务 → Q Lite**。
 2. 在 **常规** 选择分流模式，点 **添加订阅** 导入 HTTPS 地址，或手动添加节点。
 3. 选好节点，打开 **启用 Q Lite**，等状态变为「运行中」。
 
-v0.5.0 默认禁止局域网 IPv6，也可以[改为分流或直连](docs/routing.md#ipv6)。请勿同时启用其他透明代理。
+默认禁止局域网 IPv6，也可以[改为分流或直连](docs/routing.md#ipv6)。请勿同时启用其他透明代理。
 
 ## 设置说明
 

@@ -31,6 +31,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
 with tarfile.open(fileobj=io.BytesIO(blob)) as archive:
     setup = archive.extractfile('install.sh').read().decode()
+    probe = (root / 'scripts/preflight.sh').read_text().rstrip()
+    expected = (root / 'scripts/upgrade.sh').read_text().replace('@CHECKS@', probe)
+    assert archive.extractfile('pkg/upgrade.sh').read().decode() == expected
     # Only exercise staging, never system registration.
     setup, marker, _ = setup.partition('if [ -e "$base" ]')
     assert marker

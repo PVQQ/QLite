@@ -1,6 +1,7 @@
 """Check which routers the installer accepts, and which package each one gets."""
 from pathlib import Path
 import os
+import re
 import subprocess
 import tempfile
 
@@ -9,7 +10,7 @@ script = (Path(__file__).resolve().parents[1] / 'scripts/preflight.sh').read_tex
 others = [p for p in os.environ['PATH'].split(os.pathsep) if not any(os.path.exists(f'{p}/{t}') for t in ('nft', 'iptables'))]
 
 
-def check(arch, model, tools=('nft', 'iptables'), ui='luci', *, board='x', flash=99999, ram=90000, broken=(), online=False, tmp_space=99999, total=128000, profile=False):
+def check(arch, model, tools=('nft', 'iptables'), ui='luci', *, board='x', target='', flash=99999, ram=90000, broken=(), online=False, tmp_space=99999, total=128000, profile=False):
     with tempfile.TemporaryDirectory() as tmp:
         root, bin = Path(tmp), Path(tmp) / 'bin'
         bin.mkdir()
@@ -23,7 +24,7 @@ def check(arch, model, tools=('nft', 'iptables'), ui='luci', *, board='x', flash
             if name in broken:
                 (bin / name).write_text("#!/bin/sh\nexit 1\n")
             (bin / name).chmod(0o755)
-        files = {'/etc/openwrt_release': f"DISTRIB_ARCH='{arch}'\n", '/tmp/sysinfo/model': model + '\n', '/tmp/sysinfo/board_name': board + '\n',
+        files = {'/etc/openwrt_release': f"DISTRIB_ARCH='{arch}'\nDISTRIB_TARGET='{target}'\n", '/tmp/sysinfo/model': model + '\n', '/tmp/sysinfo/board_name': board + '\n',
                  '/etc/init.d/rpcd': '', '/etc/ssl/certs/ca-certificates.crt': 'x', '/proc/meminfo': f'MemTotal: {total} kB\nMemAvailable: {ram} kB\n'}
         text = (Path(__file__).resolve().parents[1] / 'install.sh').read_text() if online else script
         for name, body in files.items():
@@ -68,6 +69,50 @@ for model, board in (('Cudy TR30001', 'cudy,tr30001'), ('Cudy WR3000 v1', 'cudy,
     assert check(a53, model, board=board) == 'Q ERROR model', model
 assert check('mips_24kc', 'GL.iNet GL-MT3000') == 'Q ERROR model' and check(a53, 'Other') == 'Q ERROR model'
 assert check('arm_cortex-a7', 'GL.iNet GL-MT3000') == 'Q ERROR model'
+
+# Exercise every documented ID in both the shared probe and the live installer.
+targets = {
+    'mediatek/filogic': (a53, 'arm64'),
+    'mediatek/mt7622': (a53, 'arm64'),
+    'ramips/mt7621': ('mipsel_24kc', 'mipsel'),
+    'qualcommax/ipq807x': (a53, 'arm64'),
+    'ipq40xx/generic': ('arm_cortex-a7_neon-vfpv4', 'arm32'),
+    'rockchip/armv8': ('aarch64_generic', 'arm64'),
+}
+catalog = (Path(__file__).resolve().parents[1] / 'docs/devices.md').read_text()
+seen = set()
+for section in catalog.split('\n## ')[1:]:
+    target = section.split()[0]
+    if target not in targets:
+        continue
+    arch, platform = targets[target]
+    assert section.splitlines()[0].endswith(platform.upper())
+    for board in re.findall(r'`([a-z0-9-]+,[a-z0-9-]+)`', section):
+        assert board not in seen, board
+        seen.add(board)
+        assert check(arch, 'Unknown', board=board, target=target) == 'platform ' + platform, board
+        assert check(arch, 'Unknown', board=board, target=target, online=True).startswith('检查通过'), board
+        assert check(arch, 'Unknown', board=board, target='wrong/target') == 'Q ERROR model', board
+        assert check('mips_24kc', 'Unknown', board=board, target=target) == 'Q ERROR model', board
+assert seen == set(re.findall(r'([a-z0-9-]+,[a-z0-9-]+)(?=[|)])', script))
+assert {'cudy,wr3000u-v1', 'tplink,er605-v2', 'tplink,tl-xdr6088', 'linksys,ea8300',
+        'xiaomi,redmi-router-ax6s', 'xiaomi,ax3600', 'friendlyarm,nanopi-r5s'} <= seen
+
+# A similar retail name, an alias, or the right CPU alone is insufficient.
+for model, board in (
+    ('Cudy TR3000 v1', 'cudy,tr3000-v2'), ('Cudy TR3000 v2', ''),
+    ('Cudy WR3000U v1', ''), ('Cudy WR3000U v1', 'cudy,wr3000u-v1-extra'),
+    ('TP-Link Archer AX23 v1', 'tplink,archer-ax23-v1'), ('TP-Link ER605 v2', 'tplink,er605-v1'),
+    ('Xiaomi Mi Router 3G v2', 'xiaomi,mi-router-3g-v2'), ('E8450', 'linksys,e8450'),
+):
+    for arch in (a53, 'mipsel_24kc'):
+        assert check(arch, model, board=board) == 'Q ERROR model', board
+assert check('mips_siflower', 'Unknown', board='tplink,er605-v2') == 'Q ERROR model'
+assert check(a53, 'Unknown', board='linksys,ea8300') == 'Q ERROR model'
+assert check(a53, 'Unknown', board='openwrt,one', ui='gl') == 'Q ERROR luci'
+assert check(a53, 'Unknown', board='tplink,archer-ax80-v1', total=512000, flash=49151).startswith('Q ERROR flash')
+assert check(a53, 'Unknown', board='cudy,wr3000h-v1', online=True, flash=32768).startswith('Q ERROR flash')
+assert check(a53, 'Unknown', board='tplink,be450', total=512000, flash=49152) == 'platform arm64'
 
 # Coverage for cellular and travel routers, plus future IDs in either field.
 for model in ('GL-XE300', 'GL-AR750S-Ext', 'GL-AR300M'):

@@ -17,32 +17,30 @@
 curl -fsSL https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh -o /tmp/qlite-install.sh && sh /tmp/qlite-install.sh --check
 ```
 
-## Cudy TR3000
+## OpenWrt 路由器
 
-芯片与 GL-MT3000 相同，使用 ARM64 安装包。需要先刷入 OpenWrt，并带有 LuCI。Cudy 原厂固件不能安装。
+在 [OpenWrt 机型表](devices.md) 中按 `cat /tmp/sysinfo/board_name` 的结果查找机型和安装包。需要已经装好 OpenWrt 和 LuCI，并让局域网设备通过这台路由器上网。Cudy、TP-Link 等品牌的原厂固件不在支持范围内。
 
-**固件版本。** 推荐官方 OpenWrt 24.10.3 或更新的版本，从这一版起才有 256 MB 版和 128 MB `ubootmod` 版的固件。安装脚本不检查版本号，只检查型号、架构、防火墙、内存和空间等条件，所以较旧的固件（如 ImmortalWrt 23.05）也可能装上，但不保证能正常使用。
+请先检查可用空间和固件组件。没有 `curl` 时用下面的命令。
 
-**闪存空间。** Q Lite 在这款机型上需要约 48 MiB。256 MB 版足够。128 MB 版的默认分区只有 64 MiB，放下系统后通常不够，需要改用 OpenWrt U-Boot 分区（型号带 `ubootmod`）。安装脚本会检查。
+```sh
+wget -O /tmp/qlite-install.sh https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh && sh /tmp/qlite-install.sh --check
+```
 
-官方 OpenWrt 没有预装 UDP 接管所需的组件，请先安装：
+检查通过后，运行 `sh /tmp/qlite-install.sh` 安装。若要[离线安装](#离线安装)，请同时下载同一版本的脚本和安装包，或使用对应架构的 `.pyz`。新增机型请使用 v0.5.1 或更新的版本。旧版内置的升级器如果无法识别板号，可重新执行安装命令，配置会保留。
+
+### UDP 接管
+
+使用 nftables 时，接管 UDP 还需要 `ip-full` 和 `kmod-nft-tproxy`。如果缺少这两个组件，请按固件版本安装，或在 Q Lite 中关闭 UDP 接管。
 
 | OpenWrt | 命令 |
 |---|---|
-| 25.12 及以后 | `apk update && apk add ip-full kmod-nft-tproxy` |
+| 25.12 | `apk update && apk add ip-full kmod-nft-tproxy` |
 | 24.10、23.05 | `opkg update && opkg install ip-full kmod-nft-tproxy` |
 
-不需要代理 UDP 时，也可以不安装，在 Q Lite 里关闭 UDP 接管。v0.4.0 缺少这些组件时只显示「防火墙启动失败」。
+### Cudy TR3000
 
-然后运行安装脚本。官方 OpenWrt 自带 `wget`，没有 `curl`：
-
-```sh
-wget -O /tmp/qlite-install.sh https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh && sh /tmp/qlite-install.sh
-```
-
-离线安装请使用 v0.5.0 的 `install.sh` 和 `q-lite-arm64.tgz`，或使用 `Q-Lite-ARM64.pyz`。
-
-通过安装脚本装上 v0.4.0 后，网页里的 **检查更新** 还不认识这个型号。升级到 v0.5.0 时请重新运行安装命令，配置会保留。
+TR3000 用 ARM64 包。推荐官方 OpenWrt 24.10.3 或更新版本，从这一版起有 256 MB 版和 128 MB `ubootmod` 版的固件。128 MB 版的默认分区只有 64 MiB，装完系统后通常不够。请先运行上面的检查命令，安装器不会改动分区。
 
 ## 功能档位
 

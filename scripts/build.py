@@ -29,7 +29,7 @@ def categories(data):
     assert pos==len(data)
     return count
 
-VERSIONS={'mipsel':'0.5.0','mips':'0.5.0','arm32':'0.5.0','arm64':'0.5.0'}
+VERSIONS={'mipsel':'0.5.1','mips':'0.5.1','arm32':'0.5.1','arm64':'0.5.1'}
 def digest(b):return hashlib.sha256(b).hexdigest()
 def text(name):return (ROOT/name).read_text(encoding='utf8')
 def write(p,b):
