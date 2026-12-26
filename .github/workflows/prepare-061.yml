@@ -1,0 +1,28 @@
+name: Verify Q Lite GEO for v0.6.1
+on:
+  push:
+    branches: [build/prepare-061]
+permissions:
+  contents: write
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 5f8597cbb6adcd7b6cd05c1b223ddefba2298341
+      - name: Check upstream assets against GitHub and published checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B scripts/sync_geo.py
+          python3 -B scripts/sync_geo.py --check
+          sha256sum rules/*.dat
+          if ! git diff --quiet -- README.md rules; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add README.md rules
+            git commit -m 'Refresh verified MetaCubeX GEO data for v0.6.1'
+          fi
+          git push origin HEAD:refs/heads/release/v0.6.1
