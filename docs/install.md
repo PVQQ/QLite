@@ -75,16 +75,16 @@ wget -O /tmp/qlite-install.sh https://raw.githubusercontent.com/PVQQ/QLite/main/
 
 ## 离线安装
 
-先检查路由器能否连接互联网、系统时间是否准确。若路由器无法访问 GitHub，请在电脑上下载 [当前安装脚本](https://github.com/PVQQ/QLite/releases/download/v0.5.1/install.sh)，再按固件架构下载下表中的一个安装包。将两个文件复制到路由器的 `/tmp` 目录，执行对应的命令。
+先检查路由器能否连接互联网、系统时间是否准确。若路由器无法访问 GitHub，请在电脑上下载 [当前安装脚本](https://github.com/PVQQ/QLite/releases/download/v0.6.0/install.sh)，再按固件架构下载下表中的一个安装包。将两个文件复制到路由器的 `/tmp` 目录，执行对应的命令。
 
 | 架构 | 安装包 | 离线安装命令 |
 |---|---|---|
-| ARM32 机型 | [q-lite-arm32.tgz](https://github.com/PVQQ/QLite/releases/download/v0.5.1/q-lite-arm32.tgz) | `sh /tmp/install.sh --file /tmp/q-lite-arm32.tgz` |
-| ARM64 机型 | [q-lite-arm64.tgz](https://github.com/PVQQ/QLite/releases/download/v0.5.1/q-lite-arm64.tgz) | `sh /tmp/install.sh --file /tmp/q-lite-arm64.tgz` |
-| MIPS 机型 | [q-lite-mips.tgz](https://github.com/PVQQ/QLite/releases/download/v0.5.1/q-lite-mips.tgz) | `sh /tmp/install.sh --file /tmp/q-lite-mips.tgz` |
-| MIPSEL 机型 | [q-lite-mipsel.tgz](https://github.com/PVQQ/QLite/releases/download/v0.5.1/q-lite-mipsel.tgz) | `sh /tmp/install.sh --file /tmp/q-lite-mipsel.tgz` |
+| ARM32 机型 | [q-lite-arm32.tgz](https://github.com/PVQQ/QLite/releases/download/v0.6.0/q-lite-arm32.tgz) | `sh /tmp/install.sh --file /tmp/q-lite-arm32.tgz` |
+| ARM64 机型 | [q-lite-arm64.tgz](https://github.com/PVQQ/QLite/releases/download/v0.6.0/q-lite-arm64.tgz) | `sh /tmp/install.sh --file /tmp/q-lite-arm64.tgz` |
+| MIPS 机型 | [q-lite-mips.tgz](https://github.com/PVQQ/QLite/releases/download/v0.6.0/q-lite-mips.tgz) | `sh /tmp/install.sh --file /tmp/q-lite-mips.tgz` |
+| MIPSEL 机型 | [q-lite-mipsel.tgz](https://github.com/PVQQ/QLite/releases/download/v0.6.0/q-lite-mipsel.tgz) | `sh /tmp/install.sh --file /tmp/q-lite-mipsel.tgz` |
 
-也可以用装有 Python 和 OpenSSH 的电脑推送安装包。在[发布页](https://github.com/PVQQ/QLite/releases/tag/v0.5.1)下载对应架构的 `Q-Lite-ARM32.pyz`、`Q-Lite-ARM64.pyz`、`Q-Lite-MIPS.pyz` 或 `Q-Lite-MIPSEL.pyz`，将示例中的地址替换为路由器的局域网地址。去掉 `--check` 即可安装。
+也可以用装有 Python 和 OpenSSH 的电脑推送安装包。在[发布页](https://github.com/PVQQ/QLite/releases/tag/v0.6.0)下载对应架构的 `Q-Lite-ARM32.pyz`、`Q-Lite-ARM64.pyz`、`Q-Lite-MIPS.pyz` 或 `Q-Lite-MIPSEL.pyz`，将示例中的地址替换为路由器的局域网地址。去掉 `--check` 即可安装。
 
 ```sh
 python3 Q-Lite-MIPS.pyz 192.168.8.1 --check
