@@ -204,6 +204,14 @@ func accepts(dir, assets string, cfg M) bool {
 	return c.Run() == nil
 }
 
+// A subscription may reuse the same label for several connection types.
+// Credentials and endpoints can rotate without changing the type.
+func sameNodeType(a, b engine.Node) bool {
+	return a.Kind == b.Kind && a.Security == b.Security && a.Flow == b.Flow &&
+		a.Transport == b.Transport && a.Cipher == b.Cipher &&
+		(a.Encryption == "") == (b.Encryption == "")
+}
+
 // follow moves the profile to the node that took the place of the one in use, which
 // is the only one of its name and kind after an update of the subscription. Nothing
 // shows that another protocol works here, or TLS in place of REALITY. The user decides.
@@ -217,7 +225,7 @@ func (s *State) follow(g Subscription) bool {
 			s.Profile.Node.Name = n.Name
 			return false
 		}
-		if n.Name == old.Name && n.Kind == old.Kind && n.Security == old.Security {
+		if n.Name == old.Name && sameNodeType(n, old) {
 			if next.ID != "" {
 				return false
 			}

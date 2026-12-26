@@ -1,6 +1,6 @@
 # Q Lite
 
-适用于 GL.iNet 路由器的轻量代理客户端。支持 VLESS、Trojan、VMess、Shadowsocks 和 Hysteria2，多订阅管理和 DNS 分流。
+适用于 GL.iNet 路由器和运行 OpenWrt 的 [Cudy TR3000](docs/install.md#cudy-tr3000)的轻量代理客户端。支持 VLESS、Trojan、VMess、Shadowsocks 和 Hysteria2，多订阅管理和 DNS 分流。
 
 装在路由器上，连上它的手机、电脑和电视就不用各自装代理软件。默认大陆网站直连，其他网站走你的节点。所有设置都在路由器后台完成，用手机也能操作。
 
@@ -18,7 +18,7 @@
 ## 核心与规则
 
 <!-- core-geo -->
-**Xray-core v26.12.22** 随 Q Lite 升级。当前源码使用 [MetaCubeX GEO 快照](rules/README.md)（2026-12-24 UTC）。
+**Xray-core v26.12.22** 随 Q Lite 升级。当前源码使用 [MetaCubeX GEO 快照](rules/README.md)（2026-12-25 UTC）。
 <!-- /core-geo -->
 
 Lite 和 Full 均可[手动更新 GEO](docs/routing.md#geo-规则更新)。Full 还可每天、每 3 天或每周自动更新，默认关闭。
