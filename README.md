@@ -11,7 +11,7 @@ Q Lite 是一款轻量代理客户端，适用于 GL.iNet 路由器和运行 Ope
 
 截图为 v0.6.0 在 [Full 档](docs/install.md#功能档位)的 **常规** 和 **节点** 页，节点和地址都是示例。各项设置见[设置说明](#设置说明)。
 
-[下载 v0.5.1](https://github.com/PVQQ/QLite/releases/tag/v0.5.1) · [一键安装](#通过-ssh-一键安装) · [设置说明](#设置说明) · [安装与卸载](docs/install.md) · [节点与订阅](docs/nodes.md) · [分流与 DNS](docs/routing.md) · [故障排查](docs/troubleshooting.md)
+[下载 v0.6.0](https://github.com/PVQQ/QLite/releases/tag/v0.6.0) · [一键安装](#通过-ssh-一键安装) · [设置说明](#设置说明) · [安装与卸载](docs/install.md) · [节点与订阅](docs/nodes.md) · [分流与 DNS](docs/routing.md) · [故障排查](docs/troubleshooting.md)
 
 安装后可在版本号旁[检查更新并升级](docs/install.md#升级)。
 

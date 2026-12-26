@@ -186,14 +186,14 @@ check_download() {
 }
 echo "Q READY $DISTRIB_ARCH $space $mem"
     case "$platform" in
-        mips) url='https://github.com/PVQQ/QLite/releases/download/v0.5.1/q-lite-mips.tgz'
-            sha='328ff6d7584d2e0e751912f0816a15fe092ff8b5a6398ba058340ba1f68c569d' ;;
-        mipsel) url='https://github.com/PVQQ/QLite/releases/download/v0.5.1/q-lite-mipsel.tgz'
-            sha='6caae457c4f5de341c09e93bdd7e0402337d218ef4dde426912c5b184344f2ac' ;;
-        arm32) url='https://github.com/PVQQ/QLite/releases/download/v0.5.1/q-lite-arm32.tgz'
-            sha='2ac6bc46f793e0bf9db4d0ff72d59aac6a0165cc67ed1a757f593cf03ee2a95b' ;;
-        arm64) url='https://github.com/PVQQ/QLite/releases/download/v0.5.1/q-lite-arm64.tgz'
-            sha='98621002e92c2f33c9305d67bc662fc2dbca4a71b632e8bcd73cceed1ebdb9f4' ;;
+        mips) url='https://github.com/PVQQ/QLite/releases/download/v0.6.0/q-lite-mips.tgz'
+            sha='6c908d02c6e4298a4411a791b8a80656cff322ee8659d08f06ecb2868f953626' ;;
+        mipsel) url='https://github.com/PVQQ/QLite/releases/download/v0.6.0/q-lite-mipsel.tgz'
+            sha='9242eea680e15f849fb7d8f4df08a9b887822826ea9b18ca5ebcc2f3ba450d0b' ;;
+        arm32) url='https://github.com/PVQQ/QLite/releases/download/v0.6.0/q-lite-arm32.tgz'
+            sha='c290f00873b6338afd2690b1882d1b9a93cf390146b67e1d79699047e52c8bee' ;;
+        arm64) url='https://github.com/PVQQ/QLite/releases/download/v0.6.0/q-lite-arm64.tgz'
+            sha='ad4b5926819ac8c791d69fe06aeca0454ea1315cddda19bf73daa0960605b7c5' ;;
     esac
     echo "Q Lite · $platform / $tier"
     if [ "$mode" != file ]; then
