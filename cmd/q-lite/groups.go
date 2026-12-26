@@ -138,6 +138,9 @@ func (s *State) manageGroup(req Request) (M, error) {
 		}
 		g.Name = name
 	case "deleteGroup":
+		if s.Profile.Settings.FailoverGroup == g.ID {
+			return nil, errors.New("fallbackInUse")
+		}
 		if active() && strings.HasPrefix(s.inUse().Node.ID, g.ID+":") {
 			return nil, errors.New("inUse")
 		}

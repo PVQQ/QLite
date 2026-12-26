@@ -12,7 +12,7 @@ busybox = shutil.which('busybox')
 others = [p for p in os.environ['PATH'].split(os.pathsep) if not any(os.path.exists(f'{p}/{t}') for t in ('nft', 'iptables'))]
 
 
-def check(arch, model, tools=('nft', 'iptables'), ui='luci', *, board='x', target='', flash=99999, ram=90000, broken=(), online=False, tmp_space=99999, total=128000, profile=False):
+def check(arch, model, tools=('nft', 'iptables'), ui='luci', *, board='x', target='', flash=99999, ram=90000, broken=(), online=False, tmp_space=99999, tmpfs=False, total=128000, profile=False):
     with tempfile.TemporaryDirectory() as tmp:
         root, bin = Path(tmp), Path(tmp) / 'bin'
         bin.mkdir()
@@ -26,7 +26,8 @@ def check(arch, model, tools=('nft', 'iptables'), ui='luci', *, board='x', targe
             if name in broken:
                 (bin / name).write_text("#!/bin/sh\nexit 1\n")
             (bin / name).chmod(0o755)
-        files = {'/etc/openwrt_release': f"DISTRIB_ARCH='{arch}'\nDISTRIB_TARGET='{target}'\n", '/tmp/sysinfo/model': model + '\n', '/tmp/sysinfo/board_name': board + '\n',
+        files = {'/proc/mounts': 'tmpfs /tmp tmpfs rw 0 0\n' if tmpfs else 'disk /tmp ext4 rw 0 0\n',
+                 '/etc/openwrt_release': f"DISTRIB_ARCH='{arch}'\nDISTRIB_TARGET='{target}'\n", '/tmp/sysinfo/model': model + '\n', '/tmp/sysinfo/board_name': board + '\n',
                  '/etc/init.d/rpcd': '', '/etc/ssl/certs/ca-certificates.crt': 'x', '/proc/meminfo': f'MemTotal: {total} kB\nMemAvailable: {ram} kB\n'}
         text = (Path(__file__).resolve().parents[1] / 'install.sh').read_text() if online else script
         for name, body in files.items():
@@ -155,6 +156,9 @@ assert check(a53, 'GL Technologies, Inc. BE3600', board='qcom,ipq5332') == 'plat
 assert check('mips_24kc', 'GL Technologies, Inc. GL-BE3600') == 'Q ERROR model'
 assert check(a53, 'Other Technologies, Inc. BE3600') == 'Q ERROR model'
 assert check(a53, 'GL-X3000', flash=44800, ram=24576) == 'platform arm64'
+assert check(a53, 'GL-X3000', online=True, ram=41983, tmpfs=True) == 'Q ERROR ram 41983 KiB available, 41984 KiB required'
+assert check(a53, 'GL-X3000', online=True, ram=41984, tmpfs=True).startswith('检查通过')
+assert check(a53, 'GL-X3000', ram=24576, tmpfs=True) == 'platform arm64'
 assert check(a53, 'GL-X3000', online=True, ram=32767) == 'Q ERROR ram 32767 KiB available, 32768 KiB required'
 assert check(a53, 'GL-X3000', online=True, tmp_space=15599) == 'Q ERROR tmp 15599 KiB available, 18432 KiB required'
 

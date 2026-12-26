@@ -5,8 +5,7 @@
 base=/usr/lib/q-lite
 [ -f "$base/.owned" ] && [ ! -L "$base" ] || fail conflict
 if [ "$1" = check ]; then
-    [ "$mem" -ge 32768 ] || fail ram
-    [ "$(df -k /tmp | awk 'END {print $(NF-2)}')" -ge 18432 ] || fail tmp
+    check_download
     exit 0
 fi
 [ "$1" = install ] || fail mode

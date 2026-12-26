@@ -94,6 +94,10 @@ func (f *fixture) pass(t *testing.T) string {
 	if err := watch(); err != nil {
 		t.Fatal(err)
 	}
+	// Simulate the wrapper's positive acknowledgment after the core starts.
+	if switchPending() && switchFinished(true) != nil {
+		t.Fatal("no switch acknowledgment")
+	}
 	s, err := read()
 	if err != nil {
 		t.Fatal(err)

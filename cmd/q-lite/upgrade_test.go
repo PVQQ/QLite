@@ -84,3 +84,35 @@ func TestUpgradeLocks(t *testing.T) {
 		t.Fatal("orphaned worker")
 	}
 }
+
+func TestManualInstallerLock(t *testing.T) {
+	old := runtimeDir
+	runtimeDir = t.TempDir()
+	defer func() { runtimeDir = old }()
+	script := runtimeDir + "/test.sh"
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n[ \"$1\" = locked ]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"control", "test", "upgrade"} {
+		unlock, err := lock(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lockedSetup(script) == nil {
+			t.Fatal("concurrent setup accepted", name)
+		}
+		unlock()
+	}
+	if err := lockedSetup(script); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		"Q ERROR ram 1024": "upgradeSpace", "Q ERROR flash": "upgradeSpace",
+		"Q ERROR tmp": "upgradeSpace", "Q ERROR start\nQ RESTORED": "upgradeRestored",
+		"Q ERROR setup": "upgradeFailed",
+	} {
+		if got := setupFailure([]byte(key)); got != want {
+			t.Fatal(key, got)
+		}
+	}
+}

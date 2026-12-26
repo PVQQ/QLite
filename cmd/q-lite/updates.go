@@ -327,7 +327,7 @@ func auto(zone string, now time.Time) error {
 		}
 		defer unlock()
 		now, e := read()
-		if e != nil || text(runtimeDir+"/pid") != pid {
+		if e != nil || text(runtimeDir+"/pid") != pid || switchPending() {
 			return errors.New("service")
 		}
 		changed := false

@@ -172,6 +172,18 @@ if awk '/^MemTotal:/ {ok=($2 >= 196608)} END {exit !ok}' /proc/meminfo; then
 fi
 [ "$space" -ge "$required" ] || fail "flash $space KiB available, $required KiB required"
 [ "$mem" -ge 24576 ] || fail "ram $mem KiB available, 24576 KiB required"
+# The web updater accepts up to 17 MiB. On tmpfs the archive and
+# decompressor share the same available memory. The streamed SSH installer
+# needs no room for a second, compressed copy.
+check_download() {
+    need=32768
+    if awk '$2 == "/tmp" {ram = ($3 == "tmpfs" || $3 == "ramfs")} END {exit !ram}' /proc/mounts; then
+        need=$((24576 + 17408))
+    fi
+    [ "$mem" -ge "$need" ] || fail "ram $mem KiB available, $need KiB required"
+    tmp_space=$(df -k /tmp | awk 'END {print $(NF-2)}')
+    [ "$tmp_space" -ge 18432 ] || fail "tmp $tmp_space KiB available, 18432 KiB required"
+}
 echo "Q READY $DISTRIB_ARCH $space $mem"
     case "$platform" in
         mips) url='https://github.com/PVQQ/QLite/releases/download/v0.5.1/q-lite-mips.tgz'
@@ -185,9 +197,7 @@ echo "Q READY $DISTRIB_ARCH $space $mem"
     esac
     echo "Q Lite · $platform / $tier"
     if [ "$mode" != file ]; then
-        [ "$mem" -ge 32768 ] || fail "ram $mem KiB available, 32768 KiB required"
-        tmp_space=$(df -k /tmp | awk 'END {print $(NF-2)}')
-        [ "$tmp_space" -ge 18432 ] || fail "tmp $tmp_space KiB available, 18432 KiB required"
+        check_download
         command -v curl >/dev/null || command -v wget >/dev/null || fail downloader
     fi
     if [ "$mode" = check ]; then
@@ -223,6 +233,8 @@ echo "Q READY $DISTRIB_ARCH $space $mem"
     echo '正在校验安装包，请保持供电。'
     actual=$(sha256sum < "$archive") || fail sha256
     [ "${actual%% *}" = "$sha" ] || fail sha256
+    mem=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+    [ "$mem" -ge 24576 ] || fail "ram $mem KiB available, 24576 KiB required"
     stage=$(mktemp -d /usr/lib/.q-lite.XXXXXX)
     cd "$stage"
     echo '正在解压到闪存。'
@@ -283,22 +295,45 @@ same_file() {
     [ -f "$1" ] && [ -f "$2" ] || return 1
     old=$(sha256sum <"$1") && new=$(sha256sum <"$2") && [ "$old" = "$new" ]
 }
+start_checked() {
+    /etc/init.d/q-lite start || return 1
+    n=0
+    until [ "$(cat /var/run/q-lite/status 2>/dev/null)" = running ]; do
+        [ "$n" -lt 180 ] || return 1
+        sleep 1
+        n=$((n+1))
+    done
+}
+
 rollback() {
     trap - EXIT
+    trap '' HUP INT TERM
     set +e
     echo "Q ERROR $phase"
-    if [ "$phase" = web-start ]; then /etc/init.d/q-lite stop >/dev/null 2>&1; fi
+    if [ "$phase" = start ]; then /etc/init.d/q-lite stop >/dev/null 2>&1; fi
     while read -r f; do
         if [ "$(readlink "$f")" = "$base/ui$f" ]; then rm -f "$f"; fi
     done <installed
-    if [ -f swapped ] && [ -d "$base" ]; then mv "$base" pkg || exit 1; fi
+    if [ ! -d pkg ] && [ -d "$base" ]; then mv "$base" pkg || exit 1; fi
     if [ -d previous ]; then
         mv previous "$base" || exit 1
-        echo 'Q ROLLBACK 已恢复原程序文件，配置保留。请在管理页检查运行状态。'
+        echo 'Q ROLLBACK 已恢复原程序文件，配置保留。'
     fi
     if [ "$refresh" = 1 ]; then refresh_rpcd >/dev/null 2>&1 || :; fi
+    if [ "$resume" = 1 ]; then
+        if /etc/init.d/q-lite running >/dev/null 2>&1 || start_checked; then
+            echo 'Q RESTORED 已恢复原服务，请检查运行状态。'
+        else
+            echo 'Q ERROR resume 原服务启动失败，请到管理页检查。'
+        fi
+    fi
     exit 1
 }
+# Web upgrades inherit the worker locks, including from v0.5.x.
+# The live script may still reference a package predating install-lock.
+if [ -f pkg/installer-v2 ] && [ "${QLITE_WEB_RESUME+x}" != x ] && [ "${1:-}" != locked ]; then
+    exec pkg/control install-lock "$0"
+fi
 # Only full installs unpack the alternate rules. Keep the selection inside
 # the staged package so a rollback restores the rules and tier together.
 if [ -d full ]; then
@@ -323,39 +358,35 @@ if [ -x "$rpc" ] && same_file "$rpc" "pkg/ui$rpc" &&
    same_file "$acl" "pkg/ui$acl" && registered; then
     refresh=0
 fi
-if [ -x /etc/init.d/q-lite ]; then
-    if /etc/init.d/q-lite running >/dev/null 2>&1 || [ -e /var/run/q-lite/pid ] ||
-       [ -e /var/run/q-lite/table ] || [ -e /var/run/q-lite/udp ]; then
-        /etc/init.d/q-lite stop || { echo 'Q ERROR stop'; exit 1; }
-    fi
-fi
 mkdir -p /etc/q-lite /var/run/q-lite
 chmod 700 /etc/q-lite /var/run/q-lite
 date +%s >pkg/installed-at
 touch pkg/.owned installed
+resume=0
+if [ -x /etc/init.d/q-lite ] && /etc/init.d/q-lite running >/dev/null 2>&1; then resume=1; fi
 trap rollback EXIT
+trap 'exit 1' HUP INT TERM
+if [ -x /etc/init.d/q-lite ] && { [ "$resume" = 1 ] || [ -e /var/run/q-lite/pid ] ||
+    [ -e /var/run/q-lite/table ] || [ -e /var/run/q-lite/udp ]; }; then
+    phase=stop
+    /etc/init.d/q-lite stop
+    phase=setup
+fi
 if [ -d "$base" ]; then mv "$base" previous; fi
-touch swapped
 mv pkg "$base"
 while read -r f; do
     [ -L "$f" ] && continue
     mkdir -p "$(dirname "$f")"
-    ln -s "$base/ui$f" "$f"
     echo "$f" >>installed
+    ln -s "$base/ui$f" "$f"
 done <"$base/paths"
 rm -f /tmp/luci-indexcache /tmp/luci-indexcache.*
 ensure_rpcd
-if [ "${QLITE_WEB_RESUME:-}" = 1 ]; then
-    phase=web-start
-    /etc/init.d/q-lite start
-    n=0
-    until [ "$(cat /var/run/q-lite/status 2>/dev/null)" = running ]; do
-        [ "$n" -lt 60 ] || exit 1
-        sleep 1
-        n=$((n+1))
-    done
+if [ "$resume" = 1 ]; then
+    phase=start
+    start_checked
 fi
-trap - EXIT
+trap - EXIT HUP INT TERM
 rm -rf previous
 echo "Q INSTALLED"
 Q_LITE_SETUP

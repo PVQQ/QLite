@@ -160,4 +160,16 @@ if awk '/^MemTotal:/ {ok=($2 >= 196608)} END {exit !ok}' /proc/meminfo; then
 fi
 [ "$space" -ge "$required" ] || fail "flash $space KiB available, $required KiB required"
 [ "$mem" -ge 24576 ] || fail "ram $mem KiB available, 24576 KiB required"
+# The web updater accepts up to 17 MiB. On tmpfs the archive and
+# decompressor share the same available memory. The streamed SSH installer
+# needs no room for a second, compressed copy.
+check_download() {
+    need=32768
+    if awk '$2 == "/tmp" {ram = ($3 == "tmpfs" || $3 == "ramfs")} END {exit !ram}' /proc/mounts; then
+        need=$((24576 + 17408))
+    fi
+    [ "$mem" -ge "$need" ] || fail "ram $mem KiB available, $need KiB required"
+    tmp_space=$(df -k /tmp | awk 'END {print $(NF-2)}')
+    [ "$tmp_space" -ge 18432 ] || fail "tmp $tmp_space KiB available, 18432 KiB required"
+}
 echo "Q READY $DISTRIB_ARCH $space $mem"

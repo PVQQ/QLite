@@ -135,6 +135,30 @@ func upgradeStatus() string {
 	return key
 }
 
+// The web worker already holds these locks. A manual upgrade takes the
+// same locks using the verified new binary, including on a first install.
+func lockedSetup(path string) error {
+	if err := os.MkdirAll(runtimeDir, 0700); err != nil {
+		fmt.Println("Q ERROR setup")
+		return err
+	}
+	for _, name := range []string{"control", "test", "upgrade"} {
+		unlock, err := lock(name)
+		if err != nil {
+			fmt.Println("Q ERROR busy")
+			return err
+		}
+		defer unlock()
+	}
+	if switchPending() {
+		fmt.Println("Q ERROR busy")
+		return errors.New("busy")
+	}
+	cmd := exec.Command("sh", path, "locked")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
 func startUpgrade(tag string) (M, error) {
 	if !newer(tag, version) {
 		return nil, errCheck
@@ -151,6 +175,9 @@ func startUpgrade(tag string) (M, error) {
 		defer f.Close()
 		cmd.ExtraFiles = append(cmd.ExtraFiles, f)
 	}
+	if switchPending() {
+		return nil, errors.New("busy")
+	}
 	if _, err := read(); err != nil {
 		return nil, err
 	}
@@ -163,6 +190,18 @@ func startUpgrade(tag string) (M, error) {
 	}
 	_ = cmd.Process.Release()
 	return M{"upgrade": "upgradeDownload"}, nil
+}
+
+func setupFailure(out []byte) string {
+	for _, key := range []string{"flash", "ram", "tmp"} {
+		if strings.Contains(string(out), "Q ERROR "+key) {
+			return "upgradeSpace"
+		}
+	}
+	if strings.Contains(string(out), "Q RESTORED") {
+		return "upgradeRestored"
+	}
+	return "upgradeFailed"
 }
 
 func runUpgrade(tag string) {
@@ -178,9 +217,7 @@ func runUpgrade(tag string) {
 		return
 	}
 	if out, err := exec.Command("sh", upgrader, "check", platform).Output(); err != nil {
-		if strings.Contains(string(out), "Q ERROR flash") || strings.Contains(string(out), "Q ERROR ram") || strings.Contains(string(out), "Q ERROR tmp") {
-			result = "upgradeSpace"
-		}
+		result = setupFailure(out)
 		return
 	}
 	dir, err := os.MkdirTemp("/tmp", "q-upgrade-")
@@ -197,7 +234,10 @@ func runUpgrade(tag string) {
 	if progress("upgradeInstall") != nil {
 		return
 	}
-	if exec.Command("sh", upgrader, "install", platform, path, tag).Run() == nil {
-		result = "upgradeDone"
+	out, err := exec.Command("sh", upgrader, "install", platform, path, tag).Output()
+	if err != nil {
+		result = setupFailure(out)
+		return
 	}
+	result = "upgradeDone"
 }

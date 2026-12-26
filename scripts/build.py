@@ -29,7 +29,7 @@ def categories(data):
     assert pos==len(data)
     return count
 
-VERSIONS={'mipsel':'0.5.1','mips':'0.5.1','arm32':'0.5.1','arm64':'0.5.1'}
+VERSIONS={'mipsel':'0.6.0','mips':'0.6.0','arm32':'0.6.0','arm64':'0.6.0'}
 def digest(b):return hashlib.sha256(b).hexdigest()
 def text(name):return (ROOT/name).read_text(encoding='utf8')
 def write(p,b):
@@ -57,6 +57,7 @@ def prepare(temp,archive,platform):
     for f in (ui/'usr/lib/q-lite').iterdir():f.rename(pkg/f.name)
     (ui/'usr/lib/q-lite').rmdir()
     make_views(ui)
+    write(pkg/'installer-v2', '1\n')
     write(pkg/'upgrade.sh', text('scripts/upgrade.sh').replace('@CHECKS@', text('scripts/preflight.sh').rstrip()))
     shutil.copy(ROOT/'scripts/install.sh',temp)
     shutil.copy(ROOT/'LICENSE',pkg/'COPYING')
@@ -89,7 +90,7 @@ def prepare(temp,archive,platform):
     payload=io.BytesIO()
     with tarfile.open(mode='w',fileobj=payload,format=tarfile.USTAR_FORMAT) as tar:
         for f in sorted(temp.iterdir()):tar.add(f,arcname=f.name,filter=normalize)
-    return gzip.compress(payload.getvalue(),compresslevel=5,mtime=0)
+    return gzip.compress(payload.getvalue(),compresslevel=9,mtime=0)
 
 def main():
     p=argparse.ArgumentParser()
