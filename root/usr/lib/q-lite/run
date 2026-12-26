@@ -181,8 +181,12 @@ restore6() {
     if [ -n "$was" ] || [ "$previous" = unprotected ] || [ "$previous" = off ]; then
         "$dir/firewall6" listen "$dev" || :
     fi
+    if [ -s lan6 ] && [ "$(cat lan6)" != "$was" ]; then
+        # A previous node's success cannot enable newly bound listeners.
+        rm -f node6
+        : >again
+    fi
     up6
-    if [ -s lan6 ] && [ "$(cat lan6)" != "$was" ]; then : >again; fi
 }
 if [ "$1" = boot ]; then
     while [ "$delay" -gt 0 ]; do sleep 1; delay=$((delay-1)); done
@@ -227,9 +231,10 @@ launch() {
             "$dir/firewall6" down || :
             export QLITE_DNS6=v4
             rm -f lan6 ipv6
-            # The file lan says that the service handles traffic already.
-            [ ! -f lan ] || up6
-            "$dir/control" render "$addr" $tcp >/dev/null || fail config
+            # This may be the DNS reload during initial startup. The
+            # published LAN status does not exist yet but IPv4 is active.
+            [ -z "$captured" ] || up6
+            QLITE_DNS_ONLY=1 "$dir/control" render "$addr" $tcp >/dev/null || fail config
             rm -f cn.nft
             launch
             return
@@ -273,16 +278,20 @@ sync_dns6() {
         esac
     fi
     if [ "$QLITE_DNS6" = "$next" ] && { [ -z "$six" ] || [ -s lan6 ]; }; then return 0; fi
+    # A probe can outlive the current LAN address. Never stop a working
+    # IPv4 core until the address is available for its replacement.
+    if ! lan_ready; then : >recheck6; return 0; fi
+    # Preserve the active GEO snapshot and UDP-to-TCP fallback.
+    QLITE_DNS_ONLY=1 QLITE_DNS6="$next" "$dir/control" render "$addr" $tcp >/dev/null || fail config
+    if ! lan_ready; then : >recheck6; return 0; fi
     export QLITE_DNS6="$next"
-    # Reuse the actual DNS transport, including UDP-to-TCP fallback.
-    "$dir/control" render "$addr" $tcp >/dev/null || fail config
-    rm -f cn.nft
     prior=$(cat status 2>/dev/null || :)
     [ "$prior" != running ] || status starting
     stop_core
     launch
     [ "$prior" != running ] || status running
 }
+captured=''
 bring_up
 takeover() {
     "$dir/firewall" up "$dev" "$addr" "$udp" "$quic" || {
@@ -292,6 +301,7 @@ takeover() {
 }
 why=firewall
 takeover || fail "$why"
+captured=1
 up6
 ask6
 sync_dns6
@@ -299,11 +309,13 @@ sync_dns6
 # deletes every nft table. Traffic would go out directly while the page still says running.
 restore() {
     restore6
-    if [ -f recheck6 ]; then
-        rm -f recheck6
-        ask6
+    if [ ! -f again ] && lan_ready; then
+        if [ -f recheck6 ]; then
+            rm -f recheck6
+            ask6
+        fi
+        [ -f again ] || sync_dns6
     fi
-    [ -f again ] || sync_dns6
     if "$dir/firewall" check; then return 0; fi
     n=0
     until why=firewall; "$dir/firewall" down && { cp cn.keep cn.nft 2>/dev/null || :; } &&
@@ -436,4 +448,7 @@ while :; do
     [ ! -f lanlost ] || fail lan
     [ ! -f rebind ] || rebind
     restore
+    # If the firewall just acquired a different LAN binding, do not
+    # wait another polling interval to bind the new sockets.
+    while [ -f again ]; do relaunch; done
 done

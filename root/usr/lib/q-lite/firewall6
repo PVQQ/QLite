@@ -46,10 +46,13 @@ down() {
     if [ -f "$d/lan6" ]; then
         if ! ip -6 addr del "$own/128" dev lo 2>/dev/null &&
            grep -q "^$own_hex " /proc/net/if_inet6 2>/dev/null; then return 1; fi
+        # A busy UDP hook may postpone the rest. Never relaunch a core
+        # bound to an address that has already been withdrawn.
+        rm -f "$d/lan6"
     fi
     if [ -f "$d/udp6" ]; then
         link=$(cat "$d/udp6")
-        # If ip6tables is busy, leave everything as it is, so that nothing gets out.
+        # If ip6tables is busy, keep the policy route until a later attempt.
         [ -z "$link" ] || tproxy -D "$link" 2>/dev/null || gone tproxy -C "$link" || return 1
         ip -6 rule del pref 109 fwmark "$mark" lookup "$table" 2>/dev/null || :
         ip -6 route del local ::/0 dev lo table "$table" 2>/dev/null || :
@@ -63,7 +66,7 @@ down() {
         if nft delete table ip6 q_lite 2>/dev/null || ! nft list table ip6 q_lite >/dev/null 2>&1; then rm -f "$d/table6"
         else kept=1; fi
     fi
-    rm -f "$d/lan6" "$d/ipv6"
+    rm -f "$d/ipv6"
     [ -z "$kept" ]
 }
 # When the bridge also passes packets to ip6tables, those that we redirect seem to

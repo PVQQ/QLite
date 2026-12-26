@@ -290,6 +290,7 @@ stub6 = r"""#!/bin/sh
 printf '%s %s\n' "${0##*/}" "$*" >>"$LOG"
 case "${0##*/}" in
     ip6tables)
+        if [ "$4" = mangle ]; then [ -z "$BUSY" ] || exit 4; exit 0; fi
         shift 4
         chain=$2
         case "$1" in
@@ -410,6 +411,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert proc.stat().st_size and (root / 'log.input').exists()
     (root / 'log.input').unlink()
     six('check', 1)
+    (state / 'udp6').write_text('br-lan\n')
+    six('down', 1, BUSY='1')
+    assert not proc.stat().st_size and not (state / 'lan6').exists() and (state / 'udp6').exists()
     six('down')
     assert not proc.stat().st_size and not list(root.glob('log.*'))
     ordered(log.read_text(), 'ip -6 addr del', 'nft delete table ip6 q_lite')

@@ -112,3 +112,28 @@ func TestFailbackFollowsIPv6(t *testing.T) {
 		}
 	}
 }
+
+func TestDNSChangePreservesPendingGeo(t *testing.T) {
+	s := testState(t)
+	s.Geo = "b"
+	if save(s) != nil {
+		t.Fatal("store")
+	}
+	files := map[string]string{"geo": "a:active:site", "cn6.nft": "active6", "cn.nft": "active4", "lan6": "br-lan 7"}
+	for path, value := range files {
+		if atomic(runtimeDir+"/"+path, []byte(value)) != nil {
+			t.Fatal(path)
+		}
+	}
+	t.Setenv("QLITE_DNS_ONLY", "1")
+	t.Setenv("QLITE_DNS6", "dual")
+	raw, args := rendered(t)
+	if args[0] != home+"/geo-a" || !strings.Contains(raw, `"queryStrategy":"UseIP"`) {
+		t.Fatal("wrong assets or DNS strategy", args)
+	}
+	for path, value := range files {
+		if text(runtimeDir+"/"+path) != value {
+			t.Fatal("lost active GEO marker or rules", path)
+		}
+	}
+}
