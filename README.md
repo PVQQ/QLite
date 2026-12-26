@@ -1,6 +1,6 @@
 # Q Lite
 
-适用于 GL.iNet 路由器和运行 OpenWrt 的 [Cudy TR3000](docs/install.md#cudy-tr3000)的轻量代理客户端。支持 VLESS、Trojan、VMess、Shadowsocks 和 Hysteria2，多订阅管理和 DNS 分流。
+Q Lite 是一款轻量代理客户端，适用于 GL.iNet 路由器和运行 OpenWrt 的 [Cudy TR3000](docs/install.md#cudy-tr3000)。支持 VLESS、Trojan、VMess、Shadowsocks 和 Hysteria2，多订阅管理和 DNS 分流。
 
 装在路由器上，连上它的手机、电脑和电视就不用各自装代理软件。默认大陆网站直连，其他网站走你的节点。所有设置都在路由器后台完成，用手机也能操作。
 
@@ -9,9 +9,9 @@
 <img src="docs/images/nodes.png" width="391" align="top" alt="节点页：节点列表、测试耗时和切换按钮">
 </p>
 
-截图是当前源码在 [Full 档](docs/install.md#功能档位)的 **常规** 和 **节点** 页，节点和地址都是示例。v0.4.0 只支持 VLESS + REALITY + Vision，设置也少一些。各项设置见[设置说明](#设置说明)。
+截图为 v0.5.0 在 [Full 档](docs/install.md#功能档位)的 **常规** 和 **节点** 页，节点和地址都是示例。各项设置见[设置说明](#设置说明)。
 
-[下载 v0.4.0](https://github.com/PVQQ/QLite/releases/tag/v0.4.0) · [一键安装](#通过-ssh-一键安装) · [设置说明](#设置说明) · [安装与卸载](docs/install.md) · [节点与订阅](docs/nodes.md) · [分流与 DNS](docs/routing.md) · [故障排查](docs/troubleshooting.md)
+[下载 v0.5.0](https://github.com/PVQQ/QLite/releases/tag/v0.5.0) · [一键安装](#通过-ssh-一键安装) · [设置说明](#设置说明) · [安装与卸载](docs/install.md) · [节点与订阅](docs/nodes.md) · [分流与 DNS](docs/routing.md) · [故障排查](docs/troubleshooting.md)
 
 安装后可在版本号旁[检查更新并升级](docs/install.md#升级)。
 
@@ -65,11 +65,11 @@ curl -fsSL https://raw.githubusercontent.com/PVQQ/QLite/main/install.sh -o /tmp/
 2. 在 **常规** 选择分流模式，点 **添加订阅** 导入 HTTPS 地址，或手动添加节点。
 3. 选好节点，打开 **启用 Q Lite**，等状态变为「运行中」。
 
-v0.4.0 只接管局域网 IPv4，IPv6 可能直连。之后的版本默认禁止局域网 IPv6，也可以[改为分流或直连](docs/routing.md#ipv6)。请勿同时启用其他透明代理。
+v0.5.0 默认禁止局域网 IPv6，也可以[改为分流或直连](docs/routing.md#ipv6)。请勿同时启用其他透明代理。
 
 ## 设置说明
 
-标有 **Full** 的设置需要至少 192 MiB 内存，见[功能档位](docs/install.md#功能档位)。以下按当前源码说明，v0.4.0 还没有 IPv6 设置，例外规则里的 IP 段只能是 IPv4。
+标有 **Full** 的设置需要至少 192 MiB 内存，见[功能档位](docs/install.md#功能档位)。从 v0.4.0 升级后，请检查新增的 IPv6 设置。
 
 **启用** 开关立即生效，其他设置改完要点 **应用**。换节点时，Full 可以直接点节点旁的 **使用**，Lite 选好后点 **应用**。
 
