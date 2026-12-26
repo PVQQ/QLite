@@ -470,3 +470,42 @@ func TestRoute(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestFollowNodeType(t *testing.T) {
+	for _, pair := range [][2]engine.Extra{
+		{{}, {Flow: "none"}},
+		{{Security: "tls", Flow: "none", Transport: "ws"}, {Security: "tls", Flow: "none", Transport: "xhttp"}},
+		{{Kind: "shadowsocks", Cipher: "aes-128-gcm"}, {Kind: "shadowsocks", Cipher: "aes-256-gcm"}},
+		{{}, {Encryption: "enabled"}},
+	} {
+		a, b := engine.Node{Extra: pair[0]}, engine.Node{Extra: pair[1]}
+		if sameNodeType(a, b) || sameNodeType(b, a) || !sameNodeType(a, a) {
+			t.Fatal(pair)
+		}
+	}
+}
+
+func TestUpgradeFrom040(t *testing.T) {
+	oldHome := home
+	home = t.TempDir()
+	defer func() { home = oldHome }()
+	// State layout from v0.4.0, before the IPv6 setting and protocol extensions.
+	const saved = `{"Groups":[{"ID":"g","Name":"Home","URL":"https://example.org/sub","Updated":100,"Nodes":[{"ID":"g:one","Host":"one.example.org","Port":443}]}],"Manual":[{"ID":"two","Host":"two.example.org","Port":8443}],"Profile":{"Node":{"ID":"g:one","Host":"one.example.org","Port":443},"Settings":{"selected":"g:one","mode":"custom","direct":"example.cn","proxy":"example.org","fallback":"direct","local":"223.5.5.5","remote":"1.1.1.1","udp":true,"boot":true,"fetch":"auto","hour":4}}}`
+	if err := os.WriteFile(home+"/state.json", []byte(saved), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var want State
+	if err := json.Unmarshal([]byte(saved), &want); err != nil {
+		t.Fatal(err)
+	}
+	want.Profile.Settings.IPv6 = "block"
+	for i := 0; i < 2; i++ {
+		got, err := read()
+		if err != nil || !reflect.DeepEqual(got, want) || !got.Profile.Node.Classic() {
+			t.Fatalf("upgrade pass %d: %v, %+v", i, err, got)
+		}
+		if err := save(got); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

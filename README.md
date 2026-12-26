@@ -1,6 +1,6 @@
 # Q Lite
 
-适用于 GL.iNet 路由器的轻量代理客户端。支持 VLESS、Trojan、VMess、Shadowsocks 和 Hysteria2，多订阅管理和 DNS 分流。
+适用于 GL.iNet 路由器和运行 OpenWrt 的 [Cudy TR3000](docs/install.md#cudy-tr3000)的轻量代理客户端。支持 VLESS、Trojan、VMess、Shadowsocks 和 Hysteria2，多订阅管理和 DNS 分流。
 
 装在路由器上，连上它的手机、电脑和电视就不用各自装代理软件。默认大陆网站直连，其他网站走你的节点。所有设置都在路由器后台完成，用手机也能操作。
 
